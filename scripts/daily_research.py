@@ -41,25 +41,28 @@ def platform_for(url):
     return ""
 
 async def search_engine(page, engine, query):
+    q = quote_plus(query)
     if engine == "DuckDuckGo":
-        url = "https://html.duckduckgo.com/html/?q=" + quote_plus(query)
+        url = "https://html.duckduckgo.com/html/?q=" + q
         selectors = ["a.result__a", "a[data-testid='result-title-a']"]
-    else:
-        url = "https://www.google.com/search?q=" + quote_plus(query)
+    elif engine == "Google":
+        url = "https://www.google.com/search?q=" + q
         selectors = ["div.MjjYud a:has(h3)", "a:has(h3)"]
+    else:
+        url = "https://www.bing.com/search?q=" + q
+        selectors = ["li.b_algo h2 a", "h2 a"]
     await page.goto(url, wait_until="domcontentloaded", timeout=30000)
-    await page.wait_for_timeout(1200)
-    found = []
-    seen = set()
+    await page.wait_for_timeout(1000)
+    found, seen = [], set()
     for selector in selectors:
         links = page.locator(selector)
-        count = min(await links.count(), 20)
+        count = min(await links.count(), 30)
         for i in range(count):
             link = links.nth(i)
             href = await link.get_attribute("href") or ""
-            title = (await link.inner_text()).strip().replace("\\n", " ")
+            title = " ".join((await link.inner_text()).split())
             actual = platform_for(href)
-            if not actual or actual in ("") or href in seen or not title:
+            if not actual or href in seen or not title:
                 continue
             seen.add(href)
             found.append({"platform": actual, "title": title[:240], "url": href,
@@ -68,7 +71,7 @@ async def search_engine(page, engine, query):
                           "review_status": "human_review_required"})
         if found:
             break
-    body = (await page.locator("body").inner_text())[:700].replace("\\n", " ")
+    body = " ".join((await page.locator("body").inner_text())[:900].split())
     return found, body
 
 async def main():
@@ -89,49 +92,44 @@ async def main():
                 checks.append({"platform": target.get("platform",""), "name": target.get("name",""),
                                "url": target["url"], "http_status": "error: " + type(exc).__name__})
         for platform, query in SEARCHES:
-            print("Searching:", platform, "-", query)
-            got = []
-            notes = []
-            for engine in ("DuckDuckGo", "Google"):
+            print("Searching:", platform, "-", query, flush=True)
+            got, notes = [], []
+            for engine in ("Bing", "DuckDuckGo", "Google"):
                 try:
                     results, body = await search_engine(page, engine, query)
-                    got.extend(results)
-                    notes.append(engine + ": " + (str(len(results)) + " links" if results else "no matching platform links") +
-                                 "; page says: " + body[:220])
-                    if results:
+                    matches = [x for x in results if x["platform"] == platform]
+                    got.extend(matches)
+                    notes.append(engine + ": " + str(len(matches)) + " matching links; " + body[:220])
+                    if matches:
                         break
                 except Exception as exc:
                     notes.append(engine + ": " + type(exc).__name__ + " - " + str(exc)[:180])
             diagnostics.append({"platform": platform, "query": query, "diagnostic": " | ".join(notes)})
-            discoveries.extend([x for x in got if x["platform"] == platform])
+            discoveries.extend(got)
         await browser.close()
 
-    unique = {x["url"]: x for x in discoveries}
-    discoveries = list(unique.values())
+    discoveries = list({x["url"]: x for x in discoveries}.values())
     def write_csv(name, fields, rows):
         with (OUT / name).open("w", newline="", encoding="utf-8-sig") as f:
             w = csv.DictWriter(f, fieldnames=fields); w.writeheader(); w.writerows(rows)
     write_csv(f"discoveries-{DAY}.csv",
               ["platform","title","url","search_query","snippet","draft_comment","review_status"], discoveries)
-    write_csv(f"targets-{DAY}.csv",
-              ["platform","name","url","http_status"], checks)
-    write_csv(f"search-diagnostics-{DAY}.csv",
-              ["platform","query","diagnostic"], diagnostics)
+    write_csv(f"targets-{DAY}.csv", ["platform","name","url","http_status"], checks)
+    write_csv(f"search-diagnostics-{DAY}.csv", ["platform","query","diagnostic"], diagnostics)
     lines = [f"# Daily promotion research — {DAY}", "",
              f"Public discussion leads found: {len(discoveries)}", "",
              "Search results are leads only. Review page activity, relevance and group rules manually.",
              "No login, joining, posting, messaging, personal-data collection or CAPTCHA bypass is performed.",
-             "Subscriber growth, clicks and conversions are not verified by public search.", "",
-             "## Results", ""]
+             "Subscriber growth, clicks and conversions are not verified by public search.", "", "## Results", ""]
     for item in discoveries:
         lines += [f"### {item['platform']}: {item['title']}", f"- {item['url']}",
                   f"- Draft only: {item['draft_comment']}", "- Approval required before any use.", ""]
     if not discoveries:
-        lines += ["No matching indexed pages were returned. See search-diagnostics CSV for the search-engine response.", ""]
+        lines += ["No matching indexed pages were returned. See search-diagnostics CSV for each search engine's response.", ""]
     lines += ["## Search diagnostics", ""]
     for d in diagnostics:
         lines.append(f"- {d['platform']} / {d['query']}: {d['diagnostic']}")
-    (OUT / f"report-{DAY}.md").write_text("\\n".join(lines), encoding="utf-8")
+    (OUT / f"report-{DAY}.md").write_text("\n".join(lines), encoding="utf-8")
     print(f"Finished. Found {len(discoveries)} leads.")
     print("Reports saved in:", OUT)
 
