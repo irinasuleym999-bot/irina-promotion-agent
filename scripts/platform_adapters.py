@@ -200,9 +200,34 @@ def search_instagram():
     return results, diagnostics
 
 def search_max():
-    # The official MAX Bot API is scoped to chats/channels where the bot participates;
-    # it is not a global public-post search API.
-    if os.environ.get("MAX_BOT_TOKEN"):
-        return [], "MAX: токен обнаружен, но глобальный поиск не предоставляется Bot API; нужен ID чата/канала и права бота для чтения."
-    return [], "MAX: пропущено — официальный Bot API не выполняет глобальный поиск публичных обсуждений; требуется добавленный бот и ID разрешённого чата/канала."
+    """Validate a MAX bot token against the official API.
 
+    A personal MAX messenger login is not an API credential. The bot token is
+    created separately in MAX for partners after bot registration/moderation.
+    The API can only access chats/channels where the bot has been added and
+    granted the required rights; it does not offer global public-post search.
+    """
+    token = os.environ.get("MAX_BOT_TOKEN", "").strip()
+    if not token:
+        return [], (
+            "MAX: не подключён. Нужен токен чат-бота из MAX для партнёров "
+            "(Чат-боты → выбрать бота → Настройки → скопировать токен). "
+            "Обычный вход в MAX не заменяет токен API."
+        )
+    try:
+        req = urllib.request.Request(
+            "https://platform-api2.max.ru/me",
+            headers={"Authorization": token, "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=20) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        bot_name = payload.get("name") or payload.get("username") or "бот"
+        return [], f"MAX: токен принят, API авторизовал бота «{bot_name}». Глобального поиска нет; добавьте бота в нужный канал/чат и настройте права."
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            return [], "MAX: токен отклонён (401). Проверьте токен в настройках чат-бота MAX."
+        if exc.code == 403:
+            return [], "MAX: API отказал в доступе (403). Проверьте права бота."
+        return [], f"MAX: ошибка API HTTP {exc.code}."
+    except Exception as exc:
+        return [], f"MAX: не удалось проверить токен: {type(exc).__name__}: {str(exc)[:160]}."
