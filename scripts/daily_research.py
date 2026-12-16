@@ -1,5 +1,6 @@
 import asyncio
 import csv
+import html
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +24,31 @@ def read_targets():
     with TARGETS_FILE.open(encoding="utf-8-sig", newline="") as file:
         return list(csv.DictReader(file))
 
+def score_lead(item):
+    text = (item.get("snippet") or "").lower()
+    topic_hits = sum(term in text for term in [
+        "границ", "вины", "винов", "удоб", "отнош", "отказ",
+        "сказать нет", "страх", "самооцен"
+    ])
+    comments = int(item.get("comments") or 0)
+    likes = int(item.get("likes") or 0)
+    views = int(item.get("views") or 0)
+    # This is a transparent triage score, not a claim that the post is currently active.
+    score = min(topic_hits * 15, 60) + min(comments, 20) + min(likes // 5, 10) + (10 if views else 0)
+    reasons = []
+    if topic_hits:
+        reasons.append(f"совпадений по теме: {topic_hits}")
+    if comments:
+        reasons.append(f"комментариев: {comments}")
+    if likes:
+        reasons.append(f"лайков: {likes}")
+    if views:
+        reasons.append(f"просмотров: {views}")
+    item["relevance_score"] = min(score, 100)
+    item["relevance_reasons"] = "; ".join(reasons) if reasons else "требуется ручная оценка"
+    item["activity_label"] = "есть публичные сигналы вовлечённости" if comments or likes or views else "активность не подтверждена метриками"
+    return item
+
 def build_tasks(discoveries):
     tasks = []
     for index, item in enumerate(discoveries, start=1):
@@ -32,10 +58,11 @@ def build_tasks(discoveries):
             "action": "prepare_comment", "comment": item["draft_comment"],
             "pause_seconds": 300, "status": "pending_approval",
             "source_title": item["title"], "source_date": item.get("source_date"),
+            "relevance_score": item.get("relevance_score", 0),
             "created_at": datetime.now(timezone.utc).isoformat()
         })
     return {"schema_version": 1, "generated_at": datetime.now(timezone.utc).isoformat(),
-            "safety_note": "Drafts only. Posting is not automatic; every task requires review and approval.",
+            "safety_note": "Drafts only. Every comment needs human review; no publishing occurs in research.",
             "tasks": tasks}
 
 def write_csv(path, fields, rows):
@@ -44,12 +71,58 @@ def write_csv(path, fields, rows):
         writer.writeheader()
         writer.writerows(rows)
 
+def make_html_report(discoveries, diagnostics, task_count):
+    esc = lambda value: html.escape(str(value or ""), quote=True)
+    cards = []
+    for index, item in enumerate(discoveries, start=1):
+        metrics = []
+        for label, key in [("Комментарии", "comments"), ("Лайки", "likes"), ("Просмотры", "views"), ("Репосты", "reposts")]:
+            value = item.get(key)
+            if value is not None:
+                metrics.append(f"<span>{label}: <b>{int(value)}</b></span>")
+        metric_html = " ".join(metrics) or "<span>Метрики не предоставлены площадкой</span>"
+        cards.append(f"""
+        <article class="lead">
+          <div class="top"><b>#{index} · {esc(item.get('platform'))}</b><span class="score">Релевантность: {int(item.get('relevance_score', 0))}/100</span></div>
+          <h2>{esc(item.get('title'))}</h2>
+          <p class="meta">{esc(item.get('source_date') or 'Дата публикации не указана')} · {esc(item.get('activity_label'))}</p>
+          <div class="metrics">{metric_html}</div>
+          <p class="why"><b>Почему попало в подборку:</b> {esc(item.get('relevance_reasons'))}</p>
+          <div class="context"><b>Текст публикации:</b><p>{esc(item.get('snippet'))}</p></div>
+          <div class="draft"><b>Черновик комментария — обязательно прочитать и отредактировать:</b><p>{esc(item.get('draft_comment'))}</p></div>
+          <p><a href="{esc(item.get('url'))}" target="_blank" rel="noopener noreferrer">Открыть исходную публикацию ↗</a></p>
+          <p class="notice">Статус: требуется ручная проверка контекста и правил сообщества. Автопубликации нет.</p>
+        </article>""")
+    diag_rows = "".join(
+        f"<tr><td>{esc(row.get('platform'))}</td><td>{esc(row.get('query'))}</td><td>{esc(row.get('diagnostic'))}</td></tr>"
+        for row in diagnostics
+    )
+    body = "".join(cards) if cards else "<p>В этой подборке нет извлечённых публикаций. Смотри диагностику платформ ниже.</p>"
+    page = f"""<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Подборка крауд-обсуждений Ирины — {DAY}</title>
+<style>
+body{{font:16px/1.5 Arial,sans-serif;background:#f5f3ef;color:#242424;margin:0;padding:24px}}
+main{{max-width:920px;margin:auto}}h1{{font-size:28px}}.summary,.lead{{background:#fff;border:1px solid #e4e0d9;border-radius:14px;padding:20px;margin:16px 0}}
+.lead h2{{font-size:19px;margin:12px 0}}.top,.metrics{{display:flex;gap:14px;flex-wrap:wrap;justify-content:space-between}}
+.score{{font-weight:bold}}.meta,.notice{{color:#666;font-size:13px}}.context,.draft{{padding:12px;border-radius:9px;margin:12px 0;white-space:pre-wrap}}
+.context{{background:#f4f4f4}}.draft{{background:#fff7e8;border:1px solid #f0dfbd}}.why{{font-size:14px}}
+a{{color:#1558a6}}table{{width:100%;border-collapse:collapse;background:white}}td,th{{border:1px solid #ddd;padding:9px;text-align:left;vertical-align:top}}.small{{font-size:13px;color:#666}}
+</style></head><body><main>
+<h1>Подборка обсуждений для крауд-продвижения</h1>
+<p>Дата отчёта: {DAY} · Подготовлено заданий: {task_count} · Найдено публикаций: {len(discoveries)}</p>
+<div class="summary"><b>Как читать отчёт</b><p>Оценка релевантности — техническая сортировка по совпадениям темы и публичным счётчикам. Она не доказывает, что обсуждение активно сейчас или что комментарий уместен. Открой каждую публикацию, проверь свежесть, контекст и правила сообщества. Черновики не публикуются автоматически.</p></div>
+{body}
+<h2>Диагностика площадок</h2><table><thead><tr><th>Площадка</th><th>Запрос / источник</th><th>Результат</th></tr></thead><tbody>{diag_rows}</tbody></table>
+<p class="small">Создано локальным агентом Ирины. Публикация, вступление в сообщества и личные сообщения автоматически не выполняются.</p>
+</main></body></html>"""
+    (OUT / f"review-{DAY}.html").write_text(page, encoding="utf-8")
+
 async def main():
     print("Starting modular platform research...", flush=True)
     targets = read_targets()
     discoveries, diagnostics = [], []
 
-    # VK global wall search through official API, if user has configured a token locally.
     for query in VK_QUERIES:
         print(f"VK API search: {query}", flush=True)
         try:
@@ -60,10 +133,9 @@ async def main():
             diagnostics.append({"platform": "VK", "query": query,
                                 "diagnostic": f"{type(exc).__name__}: {str(exc)[:240]}"})
 
-    # Telegram is limited to public channels explicitly listed for review.
     telegram_channels = [row["url"] for row in targets
                          if row.get("platform") == "Telegram"
-                         and row.get("verification_status") != "owned"
+                         and row.get("verification_status") == "needs_review"
                          and row.get("url", "").strip()]
     if telegram_channels:
         async with async_playwright() as playwright:
@@ -84,13 +156,15 @@ async def main():
     unique = {}
     for item in discoveries:
         unique.setdefault(item["url"], item)
-    discoveries = list(unique.values())
+    discoveries = [score_lead(item) for item in unique.values()]
+    discoveries.sort(key=lambda item: item.get("relevance_score", 0), reverse=True)
 
     tasks_payload = build_tasks(discoveries)
     TASKS_FILE.write_text(json.dumps(tasks_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    write_csv(OUT / f"discoveries-{DAY}.csv",
-              ["platform", "title", "url", "search_query", "snippet", "source_date", "draft_comment", "review_status"],
-              discoveries)
+    fields = ["platform", "title", "url", "search_query", "snippet", "source_date",
+              "likes", "comments", "views", "reposts", "relevance_score",
+              "relevance_reasons", "activity_label", "draft_comment", "review_status"]
+    write_csv(OUT / f"discoveries-{DAY}.csv", fields, discoveries)
     write_csv(OUT / f"search-diagnostics-{DAY}.csv", ["platform", "query", "diagnostic"], diagnostics)
 
     lines = [f"# Daily crowd research — {DAY}", "",
@@ -102,13 +176,17 @@ async def main():
         lines.append(f"- **{row['platform']}** — {row['query']}: {row['diagnostic']}")
     lines += ["", "## Leads", ""]
     for item in discoveries:
-        lines += [f"### {item['platform']}: {item['title']}", f"- {item['url']}",
-                  f"- Context: {item['snippet'][:500]}", f"- Draft: {item['draft_comment']}", ""]
+        lines += [f"### {item['platform']}: {item['title']}",
+                  f"- {item['url']}", f"- Relevance: {item['relevance_score']}/100 ({item['relevance_reasons']})",
+                  f"- Context: {item['snippet'][:700]}",
+                  f"- Draft (review/edit): {item['draft_comment']}", ""]
     if not discoveries:
         lines.append("No leads extracted. Check platform diagnostics for missing credentials or API limitations.")
     (OUT / f"report-{DAY}.md").write_text("\n".join(lines), encoding="utf-8")
+    make_html_report(discoveries, diagnostics, len(tasks_payload["tasks"]))
     print(f"Finished. Found {len(discoveries)} leads.", flush=True)
     print(f"JSON tasks saved to: {TASKS_FILE}", flush=True)
+    print(f"HTML review report: {OUT / f'review-{DAY}.html'}", flush=True)
     print(f"Reports saved in: {OUT}", flush=True)
 
 if __name__ == "__main__":
