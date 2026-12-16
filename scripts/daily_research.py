@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from playwright.async_api import async_playwright
-from platform_adapters import search_vk, search_telegram_channels, search_max
+from platform_adapters import search_vk, search_telegram_channels, search_instagram, search_max
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS_FILE = ROOT / "config" / "targets.csv"
@@ -149,6 +149,20 @@ async def main():
     else:
         diagnostics.append({"platform": "Telegram", "query": "configured public channels",
                             "diagnostic": "No public Telegram channels marked needs_review in config/targets.csv."})
+
+    # Instagram public hashtag discovery via Graph API, when credentials are configured.
+    print("Instagram Graph API hashtag search...", flush=True)
+    try:
+        instagram_rows, instagram_notes = search_instagram()
+        discoveries.extend(instagram_rows)
+        diagnostics.extend({"platform": "Instagram", "query": "configured hashtags", "diagnostic": note}
+                           for note in instagram_notes)
+        if not instagram_notes:
+            diagnostics.append({"platform": "Instagram", "query": "configured hashtags",
+                                "diagnostic": "No hashtag diagnostics returned; check IG_HASHTAGS."})
+    except Exception as exc:
+        diagnostics.append({"platform": "Instagram", "query": "configured hashtags",
+                            "diagnostic": f"{type(exc).__name__}: {str(exc)[:240]}"})
 
     _, max_note = search_max()
     diagnostics.append({"platform": "MAX", "query": "official Bot API capability check", "diagnostic": max_note})
