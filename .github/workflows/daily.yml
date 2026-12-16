@@ -1,5 +1,7 @@
 name: Daily promotion research
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: "0 5 * * *"
   workflow_dispatch:
@@ -16,7 +18,8 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt
       - run: playwright install --with-deps chromium
-      - run: python -m unittest discover -s scripts -p 'test_*.py'\n      - run: python scripts/daily_research.py
+      - run: python -m unittest discover -s scripts -p 'test_*.py'
+      - run: python scripts/daily_research.py
       - uses: actions/upload-artifact@v4
         with:
           name: promotion-report
