@@ -133,7 +133,7 @@ def search_instagram():
     token = os.environ.get("IG_ACCESS_TOKEN", "").strip()
     user_id = os.environ.get("IG_USER_ID", "").strip()
     if not token or not user_id:
-        return [], "Instagram: пропущено — нужны IG_ACCESS_TOKEN и IG_USER_ID профессионального Instagram-аккаунта."
+        return [], ["Instagram: пропущено — нужны IG_ACCESS_TOKEN и IG_USER_ID профессионального Instagram-аккаунта."]
     version = os.environ.get("IG_GRAPH_API_VERSION", "v22.0").strip()
     hashtags = os.environ.get(
         "IG_HASHTAGS",
