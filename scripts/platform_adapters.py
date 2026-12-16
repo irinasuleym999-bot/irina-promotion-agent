@@ -74,6 +74,10 @@ def search_vk(query, count=30):
             "draft_comment": make_comment(text),
             "source_date": datetime.fromtimestamp(post["date"], timezone.utc).isoformat() if post.get("date") else None,
             "review_status": "human_review_required",
+            "likes": (post.get("likes") or {}).get("count", 0),
+            "comments": (post.get("comments") or {}).get("count", 0),
+            "reposts": (post.get("reposts") or {}).get("count", 0),
+            "views": (post.get("views") or {}).get("count", 0),
         })
     return results, f"VK API wall.search: {len(results)} relevant posts."
 
