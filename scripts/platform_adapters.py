@@ -141,7 +141,7 @@ def search_instagram():
     )
     results, diagnostics = [], []
     for raw_tag in hashtags.split(","):
-        tag = re.sub(r"[^\\w]", "", raw_tag.strip().lstrip("#"), flags=re.UNICODE)
+        tag = re.sub(r"[^\w]", "", raw_tag.strip().lstrip("#"), flags=re.UNICODE)
         if not tag:
             continue
         try:
@@ -181,7 +181,7 @@ def search_instagram():
                     continue
                 results.append({
                     "platform": "Instagram",
-                    "title": caption[:180].replace("\\n", " "),
+                    "title": caption[:180].replace("\n", " "),
                     "url": permalink,
                     "snippet": caption[:1200],
                     "search_query": "#" + tag,
