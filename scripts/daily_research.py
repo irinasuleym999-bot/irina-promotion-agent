@@ -1,14 +1,16 @@
 import asyncio
 import csv
+import json
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote_plus, urlparse, parse_qs
 
 from playwright.async_api import async_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS_FILE = ROOT / "config" / "targets.csv"
 OUT = ROOT / "reports"
+TASKS_FILE = ROOT / "tasks.json"
 OUT.mkdir(exist_ok=True)
 DAY = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
@@ -29,16 +31,31 @@ COMMENTS = {
     "отнош": "В отношениях важно замечать не только чувства другого человека, но и свои потребности. Иногда полезно спросить себя: я сейчас говорю о том, чего хочу, или снова молчу ради тишины?",
     "удоб": "Привычка быть удобной может скрывать страх разочаровать. Первый шаг — не отвечать согласием автоматически, а дать себе время понять, чего вы хотите.",
 }
+
 def make_comment(text):
     s = (text or "").lower()
     return next((v for k, v in COMMENTS.items() if k in s), "Полезно остановиться и спросить себя: чего я действительно хочу в этой ситуации?")
 
 def platform_for(url):
     host = urlparse(url).netloc.lower()
-    if "vk.com" in host: return "VK"
+    if "vk.com" in host or "vk.ru" in host: return "VK"
     if "t.me" in host or "telegram.me" in host: return "Telegram"
     if "max.ru" in host: return "MAX"
     return ""
+
+def unwrap_search_url(href):
+    """Extract destination URL from common search-engine redirect links."""
+    try:
+        parsed = urlparse(href)
+        params = parse_qs(parsed.query)
+        candidates = params.get("uddg", []) + params.get("url", []) + params.get("q", [])
+        if parsed.path == "/url" and candidates:
+            return candidates[0]
+        if parsed.hostname and "duckduckgo.com" in parsed.hostname and candidates:
+            return candidates[0]
+    except Exception:
+        pass
+    return href
 
 async def search_engine(page, engine, query):
     q = quote_plus(query)
@@ -59,7 +76,7 @@ async def search_engine(page, engine, query):
         count = min(await links.count(), 30)
         for i in range(count):
             link = links.nth(i)
-            href = await link.get_attribute("href") or ""
+            href = unwrap_search_url(await link.get_attribute("href") or "")
             title = " ".join((await link.inner_text()).split())
             actual = platform_for(href)
             if not actual or href in seen or not title:
@@ -73,6 +90,27 @@ async def search_engine(page, engine, query):
             break
     body = " ".join((await page.locator("body").inner_text())[:900].split())
     return found, body
+
+def build_tasks(discoveries):
+    tasks = []
+    for index, item in enumerate(discoveries, start=1):
+        tasks.append({
+            "task_id": f"{DAY.replace('-', '')}-{index:03d}",
+            "platform": item["platform"],
+            "post_url": item["url"],
+            "action": "prepare_comment",
+            "comment": item["draft_comment"],
+            "pause_seconds": 300,
+            "status": "pending_approval",
+            "source_title": item["title"],
+            "created_at": datetime.now(timezone.utc).isoformat()
+        })
+    return {
+        "schema_version": 1,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "safety_note": "Tasks are drafts. No comment is published or message sent automatically.",
+        "tasks": tasks
+    }
 
 async def main():
     print("Starting public-page research...")
@@ -109,6 +147,9 @@ async def main():
         await browser.close()
 
     discoveries = list({x["url"]: x for x in discoveries}.values())
+    tasks_payload = build_tasks(discoveries)
+    TASKS_FILE.write_text(json.dumps(tasks_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
     def write_csv(name, fields, rows):
         with (OUT / name).open("w", newline="", encoding="utf-8-sig") as f:
             w = csv.DictWriter(f, fieldnames=fields); w.writeheader(); w.writerows(rows)
@@ -118,6 +159,8 @@ async def main():
     write_csv(f"search-diagnostics-{DAY}.csv", ["platform","query","diagnostic"], diagnostics)
     lines = [f"# Daily promotion research — {DAY}", "",
              f"Public discussion leads found: {len(discoveries)}", "",
+             f"Prepared JSON tasks: {len(tasks_payload['tasks'])} (saved to tasks.json)",
+             "All tasks start as pending_approval. No comments are posted and no messages are sent.",
              "Search results are leads only. Review page activity, relevance and group rules manually.",
              "No login, joining, posting, messaging, personal-data collection or CAPTCHA bypass is performed.",
              "Subscriber growth, clicks and conversions are not verified by public search.", "", "## Results", ""]
@@ -131,6 +174,7 @@ async def main():
         lines.append(f"- {d['platform']} / {d['query']}: {d['diagnostic']}")
     (OUT / f"report-{DAY}.md").write_text("\n".join(lines), encoding="utf-8")
     print(f"Finished. Found {len(discoveries)} leads.")
+    print("JSON tasks saved to:", TASKS_FILE)
     print("Reports saved in:", OUT)
 
 if __name__ == "__main__":
