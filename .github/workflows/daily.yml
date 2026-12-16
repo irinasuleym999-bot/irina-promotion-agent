@@ -20,5 +20,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: promotion-report
-          path: reports/
+          path: |
+            reports/
+            tasks.json
           retention-days: 30
