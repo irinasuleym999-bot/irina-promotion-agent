@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import csv
 import json
 from datetime import datetime, timezone
@@ -44,18 +45,44 @@ def platform_for(url):
     return ""
 
 def unwrap_search_url(href):
-    """Extract destination URL from common search-engine redirect links."""
+    """Resolve common Google, Bing and DuckDuckGo result redirects."""
     try:
+        if href.startswith("//"):
+            href = "https:" + href
         parsed = urlparse(href)
         params = parse_qs(parsed.query)
-        candidates = params.get("uddg", []) + params.get("url", []) + params.get("q", [])
-        if parsed.path == "/url" and candidates:
-            return candidates[0]
-        if parsed.hostname and "duckduckgo.com" in parsed.hostname and candidates:
-            return candidates[0]
+
+        # Google and DuckDuckGo redirects.
+        for key in ("uddg", "url", "q"):
+            for candidate in params.get(key, []):
+                candidate = candidate.strip()
+                if candidate.startswith(("https://", "http://")):
+                    return candidate
+
+        # Bing's /ck/a redirect stores the destination as URL-safe base64 in u=a1...
+        if parsed.hostname and "bing.com" in parsed.hostname and params.get("u"):
+            encoded = params["u"][0]
+            if encoded.startswith("a1"):
+                encoded = encoded[2:]
+            try:
+                padded = encoded + "=" * (-len(encoded) % 4)
+                decoded = base64.urlsafe_b64decode(padded).decode("utf-8", errors="ignore")
+                if decoded.startswith(("https://", "http://")):
+                    return decoded
+            except Exception:
+                pass
+
+        # Google /url?q=... is covered above; retain direct URLs otherwise.
     except Exception:
         pass
     return href
+
+def is_public_target_url(url, expected_platform):
+    actual = platform_for(url)
+    if actual != expected_platform:
+        return False
+    parsed = urlparse(url)
+    return parsed.scheme == "https" and bool(parsed.netloc)
 
 async def search_engine(page, engine, query):
     q = quote_plus(query)
@@ -79,7 +106,7 @@ async def search_engine(page, engine, query):
             href = unwrap_search_url(await link.get_attribute("href") or "")
             title = " ".join((await link.inner_text()).split())
             actual = platform_for(href)
-            if not actual or href in seen or not title:
+            if not is_public_target_url(href, actual) or href in seen or not title:
                 continue
             seen.add(href)
             found.append({"platform": actual, "title": title[:240], "url": href,
@@ -137,7 +164,7 @@ async def main():
                     results, body = await search_engine(page, engine, query)
                     matches = [x for x in results if x["platform"] == platform]
                     got.extend(matches)
-                    notes.append(engine + ": " + str(len(matches)) + " matching links; " + body[:220])
+                    notes.append(engine + ": " + str(len(matches)) + " matching links; page text: " + body[:220])
                     if matches:
                         break
                 except Exception as exc:
@@ -163,6 +190,7 @@ async def main():
              "All tasks start as pending_approval. No comments are posted and no messages are sent.",
              "Search results are leads only. Review page activity, relevance and group rules manually.",
              "No login, joining, posting, messaging, personal-data collection or CAPTCHA bypass is performed.",
+             "Search engines may omit or block platform pages; zero results means no indexed leads were extracted, not that no discussions exist.",
              "Subscriber growth, clicks and conversions are not verified by public search.", "", "## Results", ""]
     for item in discoveries:
         lines += [f"### {item['platform']}: {item['title']}", f"- {item['url']}",
