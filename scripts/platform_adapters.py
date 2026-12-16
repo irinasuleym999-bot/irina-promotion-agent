@@ -121,6 +121,84 @@ async def search_telegram_channels(page, channel_urls):
             diagnostics.append(f"Telegram {channel}: {type(exc).__name__}: {str(exc)[:160]}")
     return results, diagnostics
 
+
+def search_instagram():
+    """Search public hashtag media through Instagram Graph API.
+
+    Requires an Instagram professional account connected to a Facebook Page,
+    an access token with the required Instagram permissions, and IG_USER_ID.
+    This endpoint discovers hashtag media only; it cannot publish comments on
+    arbitrary third-party posts.
+    """
+    token = os.environ.get("IG_ACCESS_TOKEN", "").strip()
+    user_id = os.environ.get("IG_USER_ID", "").strip()
+    if not token or not user_id:
+        return [], "Instagram: пропущено — нужны IG_ACCESS_TOKEN и IG_USER_ID профессионального Instagram-аккаунта."
+    version = os.environ.get("IG_GRAPH_API_VERSION", "v22.0").strip()
+    hashtags = os.environ.get(
+        "IG_HASHTAGS",
+        "личныеграницы,отношения,чувствовины,самооценка,психологияотношений"
+    )
+    results, diagnostics = [], []
+    for raw_tag in hashtags.split(","):
+        tag = re.sub(r"[^a-zA-Z0-9_]", "", raw_tag.strip().lstrip("#"))
+        if not tag:
+            continue
+        try:
+            search_url = "https://graph.facebook.com/{}/ig_hashtag_search?{}".format(
+                version, urllib.parse.urlencode({
+                    "user_id": user_id, "q": tag, "access_token": token
+                })
+            )
+            found = _request_json(search_url)
+            if found.get("error"):
+                diagnostics.append(f"Instagram #{tag}: API {found['error'].get('code')}: {found['error'].get('message')}")
+                continue
+            hashtag_rows = found.get("data", [])
+            if not hashtag_rows:
+                diagnostics.append(f"Instagram #{tag}: хештег не найден.")
+                continue
+            hashtag_id = hashtag_rows[0]["id"]
+            media_url = "https://graph.facebook.com/{}/{}/recent_media?{}".format(
+                version, hashtag_id, urllib.parse.urlencode({
+                    "user_id": user_id,
+                    "fields": "id,caption,permalink,timestamp,like_count,comments_count",
+                    "limit": 50,
+                    "access_token": token,
+                })
+            )
+            media = _request_json(media_url)
+            if media.get("error"):
+                diagnostics.append(f"Instagram #{tag}: API {media['error'].get('code')}: {media['error'].get('message')}")
+                continue
+            matched = 0
+            for post in media.get("data", []):
+                caption = (post.get("caption") or "").strip()
+                if not caption or not matches_topic(caption):
+                    continue
+                permalink = post.get("permalink")
+                if not permalink:
+                    continue
+                results.append({
+                    "platform": "Instagram",
+                    "title": caption[:180].replace("\\n", " "),
+                    "url": permalink,
+                    "snippet": caption[:1200],
+                    "search_query": "#" + tag,
+                    "draft_comment": make_comment(caption),
+                    "source_date": post.get("timestamp"),
+                    "review_status": "human_review_required",
+                    "likes": post.get("like_count", 0),
+                    "comments": post.get("comments_count", 0),
+                    "reposts": None,
+                    "views": None,
+                })
+                matched += 1
+            diagnostics.append(f"Instagram #{tag}: просмотрено {len(media.get('data', []))}, релевантных {matched}.")
+        except Exception as exc:
+            diagnostics.append(f"Instagram #{tag}: {type(exc).__name__}: {str(exc)[:180]}")
+    return results, diagnostics
+
 def search_max():
     # The official MAX Bot API is scoped to chats/channels where the bot participates;
     # it is not a global public-post search API.
