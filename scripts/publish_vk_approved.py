@@ -22,13 +22,14 @@ def parse_vk_post(url):
         raise ValueError("Не удалось распознать ссылку. Нужен формат /wallOWNER_POST.")
     return int(match.group(1)), int(match.group(2))
 
-def vk_create_comment(token, owner_id, post_id, message):
+def vk_create_comment(token, owner_id, post_id, message, task_guid):
     params = urllib.parse.urlencode({
         "access_token": token,
         "v": API_VERSION,
         "owner_id": owner_id,
         "post_id": post_id,
         "message": message,
+        "guid": str(task_guid),
     }).encode()
     request = urllib.request.Request(
         "https://api.vk.com/method/wall.createComment",
@@ -64,7 +65,7 @@ def main():
     if pause:
         print(f"Ожидание {pause} секунд перед одним одобренным комментарием...")
         time.sleep(pause)
-    comment_id = vk_create_comment(token, owner_id, post_id, task["comment"])
+    comment_id = vk_create_comment(token, owner_id, post_id, task["comment"], task.get("task_id", "irina-task"))
     task["status"] = "completed"
     task["published_at"] = datetime.now(timezone.utc).isoformat()
     task["published_comment_id"] = comment_id
