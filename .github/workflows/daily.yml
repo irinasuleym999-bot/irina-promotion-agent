@@ -11,6 +11,11 @@ jobs:
   research:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      VK_ACCESS_TOKEN: ${{ secrets.VK_ACCESS_TOKEN }}
+      IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+      IG_USER_ID: ${{ secrets.IG_USER_ID }}
+      IG_HASHTAGS: "личныеграницы,отношения,чувствовины,самооценка,психологияотношений"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
