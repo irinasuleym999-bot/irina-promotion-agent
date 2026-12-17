@@ -101,7 +101,13 @@ async def search_telegram_channels(page, channel_urls):
         completed = False
 
         for attempt in range(2):
-            working_page = await page.context.new_page()
+            # browser.new_page() creates a dedicated context for this page.
+            # The incoming page was also created with browser.new_page(), so
+            # its owned context cannot be used to create additional pages.
+            browser = page.context.browser
+            if browser is None:
+                raise RuntimeError("Telegram search requires a browser-backed Playwright page")
+            working_page = await browser.new_page()
             try:
                 await working_page.goto(preview_url, wait_until="commit", timeout=30000)
                 try:
