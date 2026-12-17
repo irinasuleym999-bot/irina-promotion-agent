@@ -82,6 +82,12 @@ def search_vk(query, count=30):
     return results, f"VK API wall.search: {len(results)} relevant posts."
 
 async def search_telegram_channels(page, channel_urls):
+    """Read configured public Telegram previews with isolated, retryable pages.
+
+    Telegram sometimes aborts a navigation while redirecting its preview page.
+    Using a fresh page per attempt and waiting for the initial response commit
+    avoids treating a transient ERR_ABORTED as a permanent channel failure.
+    """
     results, diagnostics = [], []
     for channel_url in channel_urls:
         parsed = urlparse(channel_url)
@@ -91,34 +97,68 @@ async def search_telegram_channels(page, channel_urls):
         if not channel or channel == "s":
             continue
         preview_url = f"https://t.me/s/{channel}"
-        try:
-            await page.goto(preview_url, wait_until="domcontentloaded", timeout=25000)
-            cards = page.locator(".tgme_widget_message_wrap")
-            count = min(await cards.count(), 100)
-            matched = 0
-            for index in range(count):
-                card = cards.nth(index)
-                text = " ".join((await card.inner_text()).split())
-                if not matches_topic(text):
+        last_error = None
+        completed = False
+
+        for attempt in range(2):
+            working_page = await page.context.new_page()
+            try:
+                await working_page.goto(preview_url, wait_until="commit", timeout=30000)
+                try:
+                    await working_page.wait_for_load_state("domcontentloaded", timeout=12000)
+                except Exception:
+                    # The response may already be usable even if DOMContentLoaded
+                    # is delayed or interrupted by Telegram's redirect behavior.
+                    pass
+
+                cards = working_page.locator(".tgme_widget_message_wrap")
+                count = min(await cards.count(), 100)
+                if count == 0 and attempt == 0:
+                    await working_page.wait_for_timeout(1500)
+                    count = min(await cards.count(), 100)
+                if count == 0 and attempt == 0:
+                    last_error = RuntimeError("preview opened but no message cards appeared; retrying")
                     continue
-                anchors = card.locator("a.tgme_widget_message_date")
-                href = await anchors.first.get_attribute("href") if await anchors.count() else None
-                if not href:
-                    continue
-                results.append({
-                    "platform": "Telegram",
-                    "title": text[:180],
-                    "url": href,
-                    "snippet": text[:1200],
-                    "search_query": f"public channel:{channel}",
-                    "draft_comment": make_comment(text),
-                    "source_date": None,
-                    "review_status": "human_review_required",
-                })
-                matched += 1
-            diagnostics.append(f"Telegram {channel}: прочитано {count}, совпадений {matched}.")
-        except Exception as exc:
-            diagnostics.append(f"Telegram {channel}: {type(exc).__name__}: {str(exc)[:160]}")
+
+                matched = 0
+                for index in range(count):
+                    card = cards.nth(index)
+                    text = " ".join((await card.inner_text()).split())
+                    if not matches_topic(text):
+                        continue
+                    anchors = card.locator("a.tgme_widget_message_date")
+                    href = await anchors.first.get_attribute("href") if await anchors.count() else None
+                    if not href:
+                        continue
+                    results.append({
+                        "platform": "Telegram",
+                        "title": text[:180],
+                        "url": href,
+                        "snippet": text[:1200],
+                        "search_query": f"public channel:{channel}",
+                        "draft_comment": make_comment(text),
+                        "source_date": None,
+                        "review_status": "human_review_required",
+                    })
+                    matched += 1
+                diagnostics.append(
+                    f"Telegram {channel}: прочитано {count}, совпадений {matched}."
+                )
+                completed = True
+                break
+            except Exception as exc:
+                last_error = exc
+            finally:
+                try:
+                    await working_page.close()
+                except Exception:
+                    pass
+
+        if not completed:
+            diagnostics.append(
+                f"Telegram {channel}: не удалось загрузить превью после 2 попыток — "
+                f"{type(last_error).__name__}: {str(last_error)[:160]}"
+            )
     return results, diagnostics
 
 
