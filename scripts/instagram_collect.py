@@ -29,6 +29,13 @@ MAX_POSTS_PER_TAG = 4
 MAX_TOTAL_POSTS = 15
 
 
+def write_tasks_atomic(payload):
+    """Write valid JSON atomically so an interrupted run cannot corrupt the queue."""
+    temp_file = TASKS_FILE.with_suffix(".json.tmp")
+    temp_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+    temp_file.replace(TASKS_FILE)
+
+
 def load_tasks():
     if not TASKS_FILE.exists():
         return {"schema_version": 1, "generated_at": None, "safety_note": "Drafts only; every comment requires human approval.", "tasks": []}
@@ -126,7 +133,7 @@ async def main():
                             tag_added += 1
                             payload["generated_at"] = datetime.now(timezone.utc).isoformat()
                             payload["safety_note"] = "Instagram drafts require human review. No likes, follows, comments, DMs, or publishing are automated."
-                            TASKS_FILE.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+                            write_tasks_atomic(payload)
                             print(f"Добавлен черновик {added}: {url}", flush=True)
                         except Exception as exc:
                             diagnostics.append(f"{url}: {type(exc).__name__}: {str(exc)[:120]}")
