@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 TASKS_FILE = ROOT / "tasks.json"
-ALLOWED_PLATFORMS = {"VK", "Telegram", "MAX"}
+ALLOWED_PLATFORMS = {"VK", "Telegram", "MAX", "Instagram"}
 ALLOWED_ACTIONS = {"prepare_comment", "comment"}
 ALLOWED_STATUSES = {"pending_approval", "approved", "completed", "rejected"}
 
