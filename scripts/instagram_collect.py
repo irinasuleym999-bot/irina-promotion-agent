@@ -164,7 +164,7 @@ async def main():
                                 "comment": make_comment(caption),
                                 "pause_seconds": 300,
                                 "status": "pending_approval",
-                                "source_title": re.sub(r"\\s+", " ", caption)[:180],
+                                "source_title": re.sub(r"\s+", " ", caption)[:180],
                                 "source_date": None,
                                 "relevance_score": 0,
                                 "created_at": datetime.now(timezone.utc).isoformat(),
