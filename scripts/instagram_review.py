@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from playwright.async_api import async_playwright
+from instagram_collect import load_tasks
 
 ROOT = Path(__file__).resolve().parents[1]
 TASKS_FILE = ROOT / "tasks.json"
@@ -27,7 +28,7 @@ def profile_directory() -> Path:
 def load_instagram_tasks():
     if not TASKS_FILE.exists():
         raise SystemExit(f"Файл заданий не найден: {TASKS_FILE}")
-    payload = json.loads(TASKS_FILE.read_text(encoding="utf-8"))
+    payload = load_tasks()
     tasks = payload.get("tasks", [])
     selected = []
     for task in tasks:
