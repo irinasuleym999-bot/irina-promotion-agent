@@ -37,16 +37,58 @@ def write_tasks_atomic(payload):
 
 
 def load_tasks():
+    default = {"schema_version": 1, "generated_at": None,
+               "safety_note": "Drafts only; every comment requires human approval.",
+               "tasks": []}
     if not TASKS_FILE.exists():
-        return {"schema_version": 1, "generated_at": None, "safety_note": "Drafts only; every comment requires human approval.", "tasks": []}
+        return default
+    raw = TASKS_FILE.read_text(encoding="utf-8-sig")
     try:
-        data = json.loads(TASKS_FILE.read_text(encoding="utf-8"))
+        data = json.loads(raw)
         if not isinstance(data.get("tasks"), list):
             raise ValueError("tasks must be a list")
         return data
-    except Exception as exc:
-        raise SystemExit(f"Не удалось прочитать tasks.json: {exc}")
-
+    except (json.JSONDecodeError, ValueError):
+        # Recover concatenated JSON documents created by older collector versions.
+        decoder = json.JSONDecoder()
+        objects, position = [], 0
+        while position < len(raw):
+            while position < len(raw) and (raw[position].isspace() or raw[position] == "\\"):
+                position += 1
+            if position >= len(raw):
+                break
+            try:
+                obj, next_position = decoder.raw_decode(raw, position)
+                if isinstance(obj, dict):
+                    objects.append(obj)
+                position = next_position
+            except json.JSONDecodeError:
+                next_object = raw.find("{", position + 1)
+                if next_object < 0:
+                    break
+                position = next_object
+        if not objects:
+            raise SystemExit("tasks.json повреждён; резервная копия не создана, файл не изменён.")
+        backup = TASKS_FILE.with_name(
+            f"tasks.json.backup-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        )
+        backup.write_text(raw, encoding="utf-8")
+        recovered = dict(default)
+        seen = set()
+        for obj in objects:
+            recovered["generated_at"] = obj.get("generated_at") or recovered["generated_at"]
+            for task in obj.get("tasks", []):
+                if not isinstance(task, dict):
+                    continue
+                key = task.get("task_id") or task.get("post_url")
+                if key and key in seen:
+                    continue
+                if key:
+                    seen.add(key)
+                recovered["tasks"].append(task)
+        write_tasks_atomic(recovered)
+        print(f"Очередь автоматически восстановлена. Резервная копия: {backup}", flush=True)
+        return recovered
 
 def post_url_ok(url):
     parsed = urlparse(url)
