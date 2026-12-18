@@ -54,7 +54,7 @@ def build_tasks(discoveries):
     tasks = []
     for index, item in enumerate(discoveries, start=1):
         tasks.append({
-            "task_id": f"{DAY.replace('-', '')}-{hashlib.sha256(item["url"].encode("utf-8")).hexdigest()[:10]}",
+            "task_id": f"{DAY.replace('-', '')}-{hashlib.sha256(item['url'].encode('utf-8')).hexdigest()[:10]}",
             "platform": item["platform"], "post_url": item["url"],
             "action": "prepare_comment", "comment": item["draft_comment"],
             "pause_seconds": 300, "status": "pending_approval",
