@@ -32,7 +32,7 @@ MAX_TOTAL_POSTS = 15
 def write_tasks_atomic(payload):
     """Write valid JSON atomically so an interrupted run cannot corrupt the queue."""
     temp_file = TASKS_FILE.with_suffix(".json.tmp")
-    temp_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+    temp_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     temp_file.replace(TASKS_FILE)
 
 
@@ -142,7 +142,7 @@ async def main():
                     diagnostics.append(f"#{tag}: {type(exc).__name__}: {str(exc)[:160]}")
             payload["generated_at"] = datetime.now(timezone.utc).isoformat()
             payload["safety_note"] = "Instagram drafts require human review. No likes, follows, comments, DMs, or publishing are automated."
-            TASKS_FILE.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+            write_tasks_atomic(payload)
             print(f"Готово: добавлено новых черновиков {added}; всего заданий Instagram в очереди {sum(t.get('platform') == 'Instagram' for t in payload['tasks'])}.", flush=True)
             for note in diagnostics:
                 print(note, flush=True)
