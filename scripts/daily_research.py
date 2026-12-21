@@ -2,6 +2,7 @@ import asyncio
 import csv
 import html
 import json
+import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -53,7 +54,7 @@ def build_tasks(discoveries):
     tasks = []
     for index, item in enumerate(discoveries, start=1):
         tasks.append({
-            "task_id": f"{DAY.replace('-', '')}-{index:03d}",
+            "task_id": f"{DAY.replace('-', '')}-{hashlib.sha256(item['url'].encode('utf-8')).hexdigest()[:10]}",
             "platform": item["platform"], "post_url": item["url"],
             "action": "prepare_comment", "comment": item["draft_comment"],
             "pause_seconds": 300, "status": "pending_approval",
@@ -64,6 +65,52 @@ def build_tasks(discoveries):
     return {"schema_version": 1, "generated_at": datetime.now(timezone.utc).isoformat(),
             "safety_note": "Drafts only. Every comment needs human review; no publishing occurs in research.",
             "tasks": tasks}
+
+def merge_task_queue(existing_path, generated_payload):
+    """Append discoveries without deleting existing tasks or resetting their statuses."""
+    existing = {"schema_version": 1, "generated_at": None, "safety_note": "", "tasks": []}
+    if existing_path.exists():
+        raw = existing_path.read_text(encoding="utf-8-sig")
+        try:
+            loaded = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                f"{existing_path.name} содержит повреждённый JSON; очередь не перезаписана. "
+                "Сначала восстановите файл из резервной копии."
+            ) from exc
+        if loaded.get("schema_version") != 1 or not isinstance(loaded.get("tasks"), list):
+            raise RuntimeError(
+                f"{existing_path.name} имеет неизвестную структуру; очередь не перезаписана."
+            )
+        existing = loaded
+
+    known_urls = {
+        task.get("post_url") for task in existing["tasks"]
+        if isinstance(task, dict) and task.get("post_url")
+    }
+    known_ids = {
+        task.get("task_id") for task in existing["tasks"]
+        if isinstance(task, dict) and task.get("task_id")
+    }
+    appended = 0
+    for task in generated_payload.get("tasks", []):
+        url = task.get("post_url")
+        task_id = task.get("task_id")
+        if not url or url in known_urls or (task_id and task_id in known_ids):
+            continue
+        existing["tasks"].append(task)
+        known_urls.add(url)
+        if task_id:
+            known_ids.add(task_id)
+        appended += 1
+
+    existing["generated_at"] = generated_payload.get("generated_at") or existing.get("generated_at")
+    existing["safety_note"] = (
+        "Новые находки добавляются в очередь; существующие статусы и задания сохраняются. "
+        "Публикация зависит от отдельного подключённого адаптера и его разрешений."
+    )
+    return existing, appended
+
 
 def write_csv(path, fields, rows):
     with path.open("w", newline="", encoding="utf-8-sig") as file:
@@ -123,6 +170,7 @@ async def main():
     targets = read_targets()
     discoveries, diagnostics = [], []
 
+    # Keep VK API discovery enabled; report a clear diagnostic when its token is absent.
     for query in VK_QUERIES:
         print(f"VK API search: {query}", flush=True)
         try:
@@ -164,7 +212,11 @@ async def main():
         diagnostics.append({"platform": "Instagram", "query": "configured hashtags",
                             "diagnostic": f"{type(exc).__name__}: {str(exc)[:240]}"})
 
-    _, max_note = search_max()
+    # MAX Bot API has no global public search; retain the capability/auth diagnostic.
+    try:
+        _, max_note = search_max()
+    except Exception as exc:
+        max_note = f"{type(exc).__name__}: {str(exc)[:240]}"
     diagnostics.append({"platform": "MAX", "query": "official Bot API capability check", "diagnostic": max_note})
 
     unique = {}
@@ -173,8 +225,11 @@ async def main():
     discoveries = [score_lead(item) for item in unique.values()]
     discoveries.sort(key=lambda item: item.get("relevance_score", 0), reverse=True)
 
-    tasks_payload = build_tasks(discoveries)
-    TASKS_FILE.write_text(json.dumps(tasks_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    generated_tasks = build_tasks(discoveries)
+    tasks_payload, appended_tasks = merge_task_queue(TASKS_FILE, generated_tasks)
+    temp_tasks = TASKS_FILE.with_suffix(".json.tmp")
+    temp_tasks.write_text(json.dumps(tasks_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temp_tasks.replace(TASKS_FILE)
     fields = ["platform", "title", "url", "search_query", "snippet", "source_date",
               "likes", "comments", "views", "reposts", "relevance_score",
               "relevance_reasons", "activity_label", "draft_comment", "review_status"]
@@ -199,6 +254,8 @@ async def main():
     (OUT / f"report-{DAY}.md").write_text("\n".join(lines), encoding="utf-8")
     make_html_report(discoveries, diagnostics, len(tasks_payload["tasks"]))
     print(f"Finished. Found {len(discoveries)} leads.", flush=True)
+    print(f"Новых заданий добавлено в очередь: {appended_tasks}", flush=True)
+    print(f"Всего заданий в очереди: {len(tasks_payload['tasks'])}", flush=True)
     print(f"JSON tasks saved to: {TASKS_FILE}", flush=True)
     print(f"HTML review report: {OUT / f'review-{DAY}.html'}", flush=True)
     print(f"Reports saved in: {OUT}", flush=True)
