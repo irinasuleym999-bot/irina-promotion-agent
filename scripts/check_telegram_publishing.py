@@ -1,14 +1,10 @@
-"""Check Telegram channel publishing permissions without sending a message.
+"""Read-only Telegram bot/channel connectivity check.
 
-Required local environment variables:
-  TELEGRAM_BOT_TOKEN  - bot token (never commit or share it)
-Optional:
-  TELEGRAM_CHAT_ID    - defaults to @pravdairina
-
-This script is read-only: it calls getMe, getChat and getChatMember.
-It never publishes a post. If Telegram does not expose the member list,
-it reports that manual admin verification is required instead of failing
-with an opaque API error.
+This script verifies only that the bot token is accepted (getMe) and that
+the configured channel can be resolved (getChat). Telegram may refuse
+getChatMember with "member list is inaccessible"; no read-only API check
+can then prove the bot's channel-specific posting permission. The script
+therefore does not call getChatMember and never sends a message.
 """
 import getpass
 import json
@@ -52,38 +48,12 @@ def main():
     try:
         bot = telegram("getMe", token)
         chat = telegram("getChat", token, {"chat_id": CHAT_ID})
-        print(f"Бот: @{bot.get('username', 'без username')}")
-        print(f"Канал: {chat.get('title', CHAT_ID)}")
-
-        try:
-            member = telegram("getChatMember", token, {
-                "chat_id": CHAT_ID,
-                "user_id": bot["id"],
-            })
-        except RuntimeError as exc:
-            message = str(exc)
-            if "member list is inaccessible" in message.lower():
-                print("РЕЗУЛЬТАТ: бот и канал доступны, но Telegram не разрешил проверить список администраторов.")
-                print("НУЖНА РУЧНАЯ ПРОВЕРКА: в канале откройте Управление каналом → Администраторы.")
-                print("Убедитесь, что этот бот добавлен администратором и включено право «Публикация сообщений».")
-                print("После проверки повторите запуск. Ничего не опубликовано.")
-                return 2
-            raise
-
-        status = member.get("status")
-        can_post = member.get("can_post_messages")
-        print(f"Статус бота: {status}")
-        print(f"Право публикации: {'да' if status == 'creator' or (status == 'administrator' and can_post is True) else 'не подтверждено'}")
-
-        if status not in {"creator", "administrator"}:
-            print("РЕЗУЛЬТАТ: бот не является администратором канала.")
-            return 1
-        if status != "creator" and can_post is not True:
-            print("РЕЗУЛЬТАТ: у бота нет подтверждённого права публикации. Включите «Публикация сообщений» в правах администратора.")
-            return 1
-
-        print("РЕЗУЛЬТАТ: Telegram API подтверждает, что бот может публиковать сообщения.")
-        print("Ничего не опубликовано: это была только проверка прав.")
+        print(f"ТОКЕН: действителен — @{bot.get('username', 'без username')}")
+        print(f"КАНАЛ: доступен — {chat.get('title', CHAT_ID)}")
+        print("ПРАВА ПУБЛИКАЦИИ: не проверены программно.")
+        print("РУЧНАЯ ПРОВЕРКА: откройте канал → Управление каналом → Администраторы.")
+        print("Убедитесь, что именно этот бот добавлен администратором и включено право «Публикация сообщений».")
+        print("Ничего не опубликовано и никаких сообщений не отправлено.")
         return 0
     except Exception as exc:
         print(f"ПРОВЕРКА НЕ ПРОШЛА: {exc}")
