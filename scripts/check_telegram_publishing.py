@@ -8,6 +8,7 @@ Optional:
 This script is read-only: it calls getMe, getChat and getChatMember.
 It never publishes a post.
 """
+import getpass
 import json
 import os
 import sys
@@ -41,7 +42,9 @@ def telegram(method, token, params=None):
 def main():
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     if not token:
-        print("ОШИБКА: задайте TELEGRAM_BOT_TOKEN локально в Windows CMD. Не присылайте токен в чат и не добавляйте его в GitHub.")
+        token = getpass.getpass("Введите токен Telegram-бота (ввод скрыт): ").strip()
+    if not token:
+        print("ОШИБКА: токен не введён. Ничего не отправлено.")
         return 2
 
     try:
