@@ -4,9 +4,10 @@ from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 TASKS_FILE = ROOT / "tasks.json"
-ALLOWED_PLATFORMS = {"VK", "Telegram", "MAX"}
+ALLOWED_PLATFORMS = {"Instagram", "VK", "Telegram", "MAX"}
 ALLOWED_ACTIONS = {"prepare_comment", "comment"}
 ALLOWED_STATUSES = {"pending_approval", "approved", "completed", "rejected"}
+
 
 def validate_task(task, index):
     required = ("task_id", "platform", "post_url", "action", "comment", "pause_seconds", "status")
@@ -27,6 +28,7 @@ def validate_task(task, index):
     if not isinstance(task["pause_seconds"], int) or task["pause_seconds"] < 0:
         raise ValueError(f"Задание {index}: pause_seconds должно быть целым числом >= 0")
 
+
 def main():
     if not TASKS_FILE.exists():
         print("Файл tasks.json не найден.")
@@ -46,6 +48,7 @@ def main():
         print("Публикация пока не выполняется: модуль отправки не подключён.")
     else:
         print("\nНет одобренных заданий. Ничего не отправлено.")
+
 
 if __name__ == "__main__":
     main()
