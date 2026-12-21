@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from playwright.async_api import async_playwright
-from platform_adapters import search_telegram_channels, search_instagram
+from platform_adapters import search_vk, search_telegram_channels, search_instagram, search_max
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS_FILE = ROOT / "config" / "targets.csv"
@@ -15,6 +15,11 @@ OUT = ROOT / "reports"
 TASKS_FILE = ROOT / "tasks.json"
 OUT.mkdir(exist_ok=True)
 DAY = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+VK_QUERIES = [
+    "личные границы", "чувство вины отказать", "быть удобной отношения",
+    "не могу сказать нет", "страх перемен отношения",
+]
 
 def read_targets():
     with TARGETS_FILE.open(encoding="utf-8-sig", newline="") as file:
@@ -165,6 +170,17 @@ async def main():
     targets = read_targets()
     discoveries, diagnostics = [], []
 
+    # Keep VK API discovery enabled; report a clear diagnostic when its token is absent.
+    for query in VK_QUERIES:
+        print(f"VK API search: {query}", flush=True)
+        try:
+            rows, note = search_vk(query, count=40)
+            discoveries.extend(rows)
+            diagnostics.append({"platform": "VK", "query": query, "diagnostic": note})
+        except Exception as exc:
+            diagnostics.append({"platform": "VK", "query": query,
+                                "diagnostic": f"{type(exc).__name__}: {str(exc)[:240]}"})
+
     telegram_channels = [row["url"] for row in targets
                          if row.get("platform") == "Telegram"
                          and row.get("verification_status") == "needs_review"
@@ -195,6 +211,13 @@ async def main():
     except Exception as exc:
         diagnostics.append({"platform": "Instagram", "query": "configured hashtags",
                             "diagnostic": f"{type(exc).__name__}: {str(exc)[:240]}"})
+
+    # MAX Bot API has no global public search; retain the capability/auth diagnostic.
+    try:
+        _, max_note = search_max()
+    except Exception as exc:
+        max_note = f"{type(exc).__name__}: {str(exc)[:240]}"
+    diagnostics.append({"platform": "MAX", "query": "official Bot API capability check", "diagnostic": max_note})
 
     unique = {}
     for item in discoveries:
