@@ -101,3 +101,17 @@ set MAX_BOT_TOKEN=ВАШ_ТОКЕН_БОТА
 Официальные инструкции:
 - https://dev.max.ru/docs/chatbots/bots-create/manage
 - https://dev.max.ru/docs-api/
+
+
+## Senler: read-only API connection check
+
+The project includes a read-only check for the existing Senler.ru channel. It calls `POST https://senler.ru/api/groups/get` with API v2 parameters `group_id`, `access_token`, and `v=2`. It only verifies the configured channel identity; it does not read subscriber records, send messages, add/remove subscribers, or publish anything.
+
+For GitHub Actions, add the repository secret `SENLER_ACCESS_TOKEN`. The channel ID is configured as `SENLER_GROUP_ID=1149528` in the workflow. Never commit or paste the token into chat. If the secret is absent, the check reports a skip and the rest of the research continues.
+
+Run locally in Windows CMD after setting the token in the current window:
+```cmd
+set SENLER_ACCESS_TOKEN=YOUR_SENLER_KEY
+set SENLER_GROUP_ID=1149528
+python scripts\check_senler_api.py
+```
