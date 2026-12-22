@@ -36,24 +36,39 @@ def fetch_subscription_events():
         return {"ok": False, "message": "Invalid SENLER_GROUP_ID.", "items": []}
 
     date_from, date_to, now = _date_window()
-    params = {
-        "group_id": group_id,
-        "access_token": token,
-        "v": 2,
-        "date_from": date_from,
-        "date_to": date_to,
-        "count": 1000,
-        "offset": 0,
-    }
-    request = urllib.request.Request(
-        API_URL,
-        data=urllib.parse.urlencode(params).encode("utf-8"),
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        method="POST",
-    )
+    raw_items = []
+    offset = 0
     try:
-        with urllib.request.urlopen(request, timeout=25) as response:
-            payload = json.loads(response.read().decode("utf-8"))
+        # Senler documents a maximum page size of 1000 for statSubscribe.
+        # Bound pagination to avoid runaway requests if the API behaves unexpectedly.
+        for _page in range(10):
+            params = {
+                "group_id": group_id,
+                "access_token": token,
+                "v": 2,
+                "date_from": date_from,
+                "date_to": date_to,
+                "count": 1000,
+                "offset": offset,
+            }
+            request = urllib.request.Request(
+                API_URL,
+                data=urllib.parse.urlencode(params).encode("utf-8"),
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                method="POST",
+            )
+            with urllib.request.urlopen(request, timeout=25) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            if payload.get("success") is not True:
+                code = payload.get("error_code", payload.get("code", "unknown"))
+                return {"ok": False, "message": f"Senler subscription monitor API rejected request, code {code}.", "items": []}
+            page_items = payload.get("items") or []
+            raw_items.extend(page_items)
+            if len(page_items) < 1000:
+                break
+            offset += len(page_items)
+        else:
+            return {"ok": False, "message": "Senler subscription monitor stopped at the 10-page safety limit; report may be incomplete.", "items": []}
     except urllib.error.HTTPError as exc:
         try:
             body = json.loads(exc.read().decode("utf-8"))
@@ -66,12 +81,8 @@ def fetch_subscription_events():
     except (json.JSONDecodeError, UnicodeDecodeError):
         return {"ok": False, "message": "Senler subscription monitor received invalid JSON.", "items": []}
 
-    if payload.get("success") is not True:
-        code = payload.get("error_code", payload.get("code", "unknown"))
-        return {"ok": False, "message": f"Senler subscription monitor API rejected request, code {code}.", "items": []}
-
     events = []
-    for item in payload.get("items") or []:
+    for item in raw_items:
         # Keep only fields needed for an operator's activity report.
         events.append({
             "date": item.get("date"),
