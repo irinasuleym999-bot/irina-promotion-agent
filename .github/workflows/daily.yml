@@ -16,7 +16,7 @@ jobs:
       IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
       IG_USER_ID: ${{ secrets.IG_USER_ID }}
       SENLER_ACCESS_TOKEN: ${{ secrets.SENLER_ACCESS_TOKEN }}
-      SENLER_GROUP_ID: "1149528"
+      SENLER_GROUP_ID: "1149528"\n      SENLER_MONITOR_TIMEZONE: "Europe/Moscow"
       IG_HASHTAGS: "личныеграницы,отношения,чувствовины,самооценка,психологияотношений"
     steps:
       - uses: actions/checkout@v4
@@ -26,12 +26,12 @@ jobs:
       - run: pip install -r requirements.txt
       - run: playwright install chromium
       - run: python -m unittest discover -s scripts -p 'test_*.py'
-      - run: python scripts/check_senler_api.py
+      - run: python scripts/check_senler_api.py\n      - run: python scripts/monitor_senler_subscriptions.py
       - run: python scripts/daily_research.py
       - uses: actions/upload-artifact@v4
         with:
           name: promotion-report
           path: |
             reports/
-            tasks.json
+            tasks.json\n            reports/senler-subscription-events.json
           retention-days: 30
