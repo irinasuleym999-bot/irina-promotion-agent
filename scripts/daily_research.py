@@ -99,6 +99,10 @@ def build_tasks(discoveries, existing_payload=None):
             task = dict(prior)
             task.update({"source_title": item["title"], "source_date": item.get("source_date"),
                          "relevance_score": item.get("relevance_score", 0),
+                         "topic_fit_score": item.get("topic_fit_score", 0),
+                         "discussion_activity_score": item.get("discussion_activity_score", 0),
+                         "content_opportunity_score": item.get("content_opportunity_score", 0),
+                         "triage_label": item.get("triage_label", ""),
                          "last_seen_at": datetime.now(timezone.utc).isoformat()})
         else:
             stable_id = __import__("hashlib").sha1(url.encode("utf-8")).hexdigest()[:12]
@@ -107,6 +111,10 @@ def build_tasks(discoveries, existing_payload=None):
                     "pause_seconds": 300, "status": "pending_approval",
                     "source_title": item["title"], "source_date": item.get("source_date"),
                     "relevance_score": item.get("relevance_score", 0),
+                    "topic_fit_score": item.get("topic_fit_score", 0),
+                    "discussion_activity_score": item.get("discussion_activity_score", 0),
+                    "content_opportunity_score": item.get("content_opportunity_score", 0),
+                    "triage_label": item.get("triage_label", ""),
                     "created_at": datetime.now(timezone.utc).isoformat()}
         tasks.append(task)
     seen_urls = {task.get("post_url") for task in tasks}
@@ -138,7 +146,8 @@ def make_html_report(discoveries, diagnostics, task_count):
           <h2>{esc(item.get('title'))}</h2>
           <p class="meta">{esc(item.get('source_date') or 'Дата публикации не указана')} · {esc(item.get('activity_label'))}</p>
           <div class="metrics">{metric_html}</div>
-          <p class="why"><b>Почему попало в подборку:</b> {esc(item.get('relevance_reasons'))}</p>
+          <p class="why"><b>Три критерия:</b> темы {int(item.get('topic_fit_score', 0))}/40 · активность {int(item.get('discussion_activity_score', 0))}/30 · потенциал контента {int(item.get('content_opportunity_score', 0))}/25.</p>
+          <p class="why"><b>Приоритет:</b> {esc(item.get('triage_label'))}. {esc(item.get('relevance_reasons'))}</p>
           <div class="context"><b>Текст публикации:</b><p>{esc(item.get('snippet'))}</p></div>
           <div class="draft"><b>Черновик комментария — обязательно прочитать и отредактировать:</b><p>{esc(item.get('draft_comment'))}</p></div>
           <p><a href="{esc(item.get('url'))}" target="_blank" rel="noopener noreferrer">Открыть исходную публикацию ↗</a></p>
