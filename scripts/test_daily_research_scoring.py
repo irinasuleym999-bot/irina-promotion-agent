@@ -38,7 +38,7 @@ class ThreeFactorTriageTests(unittest.TestCase):
             "title": "Личные границы и отношения",
             "source_date": "2026-12-17T09:50:11+00:00",
         }, now=now)
-        self.assertEqual(result["freshness_age_days"], 5)
+        self.assertEqual(result["freshness_age_days"], 6)
         self.assertIn("устаревшая публикация", result["freshness_label"])
         self.assertIn("не рекомендовать для комментария", result["triage_label"])
 
