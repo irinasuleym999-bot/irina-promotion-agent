@@ -115,3 +115,10 @@ set SENLER_ACCESS_TOKEN=YOUR_SENLER_KEY
 set SENLER_GROUP_ID=1149528
 python scripts\check_senler_api.py
 ```
+
+
+## Senler: read-only subscription event monitoring
+
+The daily workflow calls `subscribers/statSubscribe` for the previous 24 hours (Senler API v2), classifies subscribe/unsubscribe events, and writes a limited JSON report to the workflow artifact. It does not call any write methods and does not change Senler subscribers, groups, variables, bots, or deliveries. The report is an ephemeral GitHub Actions artifact and is not written back to Senler.
+
+Incoming dialog/message text is **not** available through the documented Senler public API methods currently used by this project. The documented `subscribers/get` and `subscribers/statSubscribe` methods expose subscriber profiles and subscription events, not incoming dialog messages. Draft replies therefore cannot yet be generated from actual subscriber messages. Senler Dialogs are available in the Senler UI; a separate supported message-reading integration must be established before drafting replies can be automated. No messages are sent.
