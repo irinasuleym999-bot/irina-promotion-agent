@@ -24,29 +24,67 @@ def read_targets():
     with TARGETS_FILE.open(encoding="utf-8-sig", newline="") as file:
         return list(csv.DictReader(file))
 
+def _safe_count(item, key):
+    try:
+        return max(0, int(item.get(key) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def score_lead(item):
-    text = (item.get("snippet") or "").lower()
-    topic_hits = sum(term in text for term in [
-        "границ", "вины", "винов", "удоб", "отнош", "отказ",
-        "сказать нет", "страх", "самооцен"
-    ])
-    comments = int(item.get("comments") or 0)
-    likes = int(item.get("likes") or 0)
-    views = int(item.get("views") or 0)
-    # This is a transparent triage score, not a claim that the post is currently active.
-    score = min(topic_hits * 15, 60) + min(comments, 20) + min(likes // 5, 10) + (10 if views else 0)
+    """Three-factor triage: audience fit, visible activity, and content opportunity."""
+    text = " ".join(str(item.get(key) or "") for key in ("title", "snippet")).lower()
+    topic_groups = {
+        "личные границы": ("границ", "личное пространство"),
+        "чувство вины": ("вин", "стыдно"),
+        "быть удобной": ("удоб", "угожд", "не хочу обидеть"),
+        "отношения": ("отношен", "партнёр", "партнер", "муж", "любимый"),
+        "самооценка": ("самооцен", "ценность себя", "неуверен"),
+        "страх перемен": ("страх перемен", "боюсь менять", "страшно уйти", "боюсь уйти"),
+        "отказ": ("отказать", "сказать нет", "не могу отказать", "не умею отказывать"),
+        "предательство и доверие": ("предатель", "измена", "довер", "обманул"),
+    }
+    matched_topics = [topic for topic, terms in topic_groups.items()
+                      if any(term in text for term in terms)]
+    topic_score = min(len(matched_topics) * 10, 40)
+
+    comments = _safe_count(item, "comments")
+    likes = _safe_count(item, "likes")
+    activity_score = min(comments, 20) + min(likes // 10, 10)
+    activity_metrics = []
+    if item.get("comments") not in (None, ""):
+        activity_metrics.append(f"комментариев: {comments}")
+    if item.get("likes") not in (None, ""):
+        activity_metrics.append(f"лайков: {likes}")
+    activity_label = ("есть публичные сигналы вовлечённости" if activity_score
+                      else "активность не подтверждена доступными счётчиками")
+
+    opportunity_signals = []
+    if "?" in text:
+        opportunity_signals.append(("есть вопросительная формулировка", 10))
+    if any(term in text for term in ("я не могу", "мне трудно", "мне сложно", "боюсь", "не знаю как")):
+        opportunity_signals.append(("описана личная трудность", 8))
+    if any(term in text for term in ("но", "почему", "как перестать", "что делать", "как сказать")):
+        opportunity_signals.append(("есть конфликт или запрос на решение", 7))
+    opportunity_score = min(sum(weight for _, weight in opportunity_signals), 25)
+
+    total = topic_score + activity_score + opportunity_score
     reasons = []
-    if topic_hits:
-        reasons.append(f"совпадений по теме: {topic_hits}")
-    if comments:
-        reasons.append(f"комментариев: {comments}")
-    if likes:
-        reasons.append(f"лайков: {likes}")
-    if views:
-        reasons.append(f"просмотров: {views}")
-    item["relevance_score"] = min(score, 100)
-    item["relevance_reasons"] = "; ".join(reasons) if reasons else "требуется ручная оценка"
-    item["activity_label"] = "есть публичные сигналы вовлечённости" if comments or likes or views else "активность не подтверждена метриками"
+    reasons.append("темы: " + (", ".join(matched_topics) if matched_topics
+                                else "прямое совпадение не найдено"))
+    reasons.append("активность: " + (", ".join(activity_metrics) if activity_metrics
+                                     else "счётчики недоступны"))
+    reasons.append("потенциал: " + (", ".join(label for label, _ in opportunity_signals)
+                                    if opportunity_signals else "явный повод не распознан"))
+    item["topic_fit_score"] = topic_score
+    item["discussion_activity_score"] = activity_score
+    item["content_opportunity_score"] = opportunity_score
+    item["relevance_score"] = total
+    item["matched_topics"] = matched_topics
+    item["relevance_reasons"] = "; ".join(reasons)
+    item["activity_label"] = activity_label
+    item["triage_label"] = ("приоритетная ручная проверка" if total >= 55
+                            else "стоит проверить" if total >= 30 else "низкий приоритет")
     return item
 
 def build_tasks(discoveries, existing_payload=None):
@@ -61,6 +99,10 @@ def build_tasks(discoveries, existing_payload=None):
             task = dict(prior)
             task.update({"source_title": item["title"], "source_date": item.get("source_date"),
                          "relevance_score": item.get("relevance_score", 0),
+                         "topic_fit_score": item.get("topic_fit_score", 0),
+                         "discussion_activity_score": item.get("discussion_activity_score", 0),
+                         "content_opportunity_score": item.get("content_opportunity_score", 0),
+                         "triage_label": item.get("triage_label", ""),
                          "last_seen_at": datetime.now(timezone.utc).isoformat()})
         else:
             stable_id = __import__("hashlib").sha1(url.encode("utf-8")).hexdigest()[:12]
@@ -69,6 +111,10 @@ def build_tasks(discoveries, existing_payload=None):
                     "pause_seconds": 300, "status": "pending_approval",
                     "source_title": item["title"], "source_date": item.get("source_date"),
                     "relevance_score": item.get("relevance_score", 0),
+                    "topic_fit_score": item.get("topic_fit_score", 0),
+                    "discussion_activity_score": item.get("discussion_activity_score", 0),
+                    "content_opportunity_score": item.get("content_opportunity_score", 0),
+                    "triage_label": item.get("triage_label", ""),
                     "created_at": datetime.now(timezone.utc).isoformat()}
         tasks.append(task)
     seen_urls = {task.get("post_url") for task in tasks}
@@ -100,7 +146,8 @@ def make_html_report(discoveries, diagnostics, task_count):
           <h2>{esc(item.get('title'))}</h2>
           <p class="meta">{esc(item.get('source_date') or 'Дата публикации не указана')} · {esc(item.get('activity_label'))}</p>
           <div class="metrics">{metric_html}</div>
-          <p class="why"><b>Почему попало в подборку:</b> {esc(item.get('relevance_reasons'))}</p>
+          <p class="why"><b>Три критерия:</b> темы {int(item.get('topic_fit_score', 0))}/40 · активность {int(item.get('discussion_activity_score', 0))}/30 · потенциал контента {int(item.get('content_opportunity_score', 0))}/25.</p>
+          <p class="why"><b>Приоритет:</b> {esc(item.get('triage_label'))}. {esc(item.get('relevance_reasons'))}</p>
           <div class="context"><b>Текст публикации:</b><p>{esc(item.get('snippet'))}</p></div>
           <div class="draft"><b>Черновик комментария — обязательно прочитать и отредактировать:</b><p>{esc(item.get('draft_comment'))}</p></div>
           <p><a href="{esc(item.get('url'))}" target="_blank" rel="noopener noreferrer">Открыть исходную публикацию ↗</a></p>
@@ -124,7 +171,7 @@ a{{color:#1558a6}}table{{width:100%;border-collapse:collapse;background:white}}t
 </style></head><body><main>
 <h1>Подборка обсуждений для крауд-продвижения</h1>
 <p>Дата отчёта: {DAY} · Подготовлено заданий: {task_count} · Найдено публикаций: {len(discoveries)}</p>
-<div class="summary"><b>Как читать отчёт</b><p>Оценка релевантности — техническая сортировка по совпадениям темы и публичным счётчикам. Она не доказывает, что обсуждение активно сейчас или что комментарий уместен. Открой каждую публикацию, проверь свежесть, контекст и правила сообщества. Черновики не публикуются автоматически.</p></div>
+<div class="summary"><b>Как читать отчёт</b><p>Сортировка складывается из трёх критериев: совпадение с темами блога (до 40), доступные сигналы активности (до 30) и потенциал для содержательного комментария/темы контента (до 25). Это эвристика, а не прогноз охватов или конверсии. Лайки сами по себе не доказывают наличие обсуждения. Открой каждую публикацию, проверь свежесть, контекст и правила сообщества. Черновики не публикуются автоматически.</p></div>
 {body}
 <h2>Диагностика площадок</h2><table><thead><tr><th>Площадка</th><th>Запрос / источник</th><th>Результат</th></tr></thead><tbody>{diag_rows}</tbody></table>
 <p class="small">Создано локальным агентом Ирины. Публикация, вступление в сообщества и личные сообщения автоматически не выполняются.</p>
@@ -197,8 +244,9 @@ async def main():
     temp_tasks.write_text(json.dumps(tasks_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     temp_tasks.replace(TASKS_FILE)
     fields = ["platform", "title", "url", "search_query", "snippet", "source_date",
-              "likes", "comments", "views", "reposts", "relevance_score",
-              "relevance_reasons", "activity_label", "draft_comment", "review_status"]
+              "likes", "comments", "views", "reposts", "topic_fit_score", "discussion_activity_score",
+              "content_opportunity_score", "relevance_score", "matched_topics",
+              "relevance_reasons", "activity_label", "triage_label", "draft_comment", "review_status"]
     write_csv(OUT / f"discoveries-{DAY}.csv", fields, discoveries)
     write_csv(OUT / f"search-diagnostics-{DAY}.csv", ["platform", "query", "diagnostic"], diagnostics)
 
@@ -212,7 +260,8 @@ async def main():
     lines += ["", "## Leads", ""]
     for item in discoveries:
         lines += [f"### {item['platform']}: {item['title']}",
-                  f"- {item['url']}", f"- Relevance: {item['relevance_score']}/100 ({item['relevance_reasons']})",
+                  f"- {item['url']}", f"- Три оценки: темы {item['topic_fit_score']}/40; активность {item['discussion_activity_score']}/30; потенциал {item['content_opportunity_score']}/25.",
+                  f"- Приоритет: {item['triage_label']} (итого {item['relevance_score']}/95). {item['relevance_reasons']}",
                   f"- Context: {item['snippet'][:700]}",
                   f"- Draft (review/edit): {item['draft_comment']}", ""]
     if not discoveries:
