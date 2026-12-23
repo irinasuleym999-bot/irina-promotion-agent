@@ -193,7 +193,9 @@ async def main():
         except (json.JSONDecodeError, OSError) as exc:
             raise RuntimeError(f"Existing tasks.json is unreadable; refusing destructive overwrite: {exc}")
     tasks_payload = build_tasks(discoveries, existing_payload)
-    TASKS_FILE.write_text(json.dumps(tasks_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temp_tasks = TASKS_FILE.with_suffix(".json.tmp")
+    temp_tasks.write_text(json.dumps(tasks_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temp_tasks.replace(TASKS_FILE)
     fields = ["platform", "title", "url", "search_query", "snippet", "source_date",
               "likes", "comments", "views", "reposts", "relevance_score",
               "relevance_reasons", "activity_label", "draft_comment", "review_status"]
