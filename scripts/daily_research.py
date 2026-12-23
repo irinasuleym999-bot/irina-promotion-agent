@@ -49,18 +49,31 @@ def score_lead(item):
     item["activity_label"] = "есть публичные сигналы вовлечённости" if comments or likes or views else "активность не подтверждена метриками"
     return item
 
-def build_tasks(discoveries):
+def build_tasks(discoveries, existing_payload=None):
+    existing = (existing_payload or {}).get("tasks", [])
+    by_url = {task.get("post_url"): task for task in existing
+              if isinstance(task, dict) and task.get("post_url")}
     tasks = []
-    for index, item in enumerate(discoveries, start=1):
-        tasks.append({
-            "task_id": f"{DAY.replace('-', '')}-{index:03d}",
-            "platform": item["platform"], "post_url": item["url"],
-            "action": "prepare_comment", "comment": item["draft_comment"],
-            "pause_seconds": 300, "status": "pending_approval",
-            "source_title": item["title"], "source_date": item.get("source_date"),
-            "relevance_score": item.get("relevance_score", 0),
-            "created_at": datetime.now(timezone.utc).isoformat()
-        })
+    for item in discoveries:
+        url = item["url"]
+        prior = by_url.get(url)
+        if prior:
+            task = dict(prior)
+            task.update({"source_title": item["title"], "source_date": item.get("source_date"),
+                         "relevance_score": item.get("relevance_score", 0),
+                         "last_seen_at": datetime.now(timezone.utc).isoformat()})
+        else:
+            stable_id = __import__("hashlib").sha1(url.encode("utf-8")).hexdigest()[:12]
+            task = {"task_id": f"lead-{stable_id}", "platform": item["platform"],
+                    "post_url": url, "action": "prepare_comment", "comment": item["draft_comment"],
+                    "pause_seconds": 300, "status": "pending_approval",
+                    "source_title": item["title"], "source_date": item.get("source_date"),
+                    "relevance_score": item.get("relevance_score", 0),
+                    "created_at": datetime.now(timezone.utc).isoformat()}
+        tasks.append(task)
+    seen_urls = {task.get("post_url") for task in tasks}
+    tasks.extend(task for task in existing
+                 if isinstance(task, dict) and task.get("post_url") not in seen_urls)
     return {"schema_version": 1, "generated_at": datetime.now(timezone.utc).isoformat(),
             "safety_note": "Drafts only. Every comment needs human review; no publishing occurs in research.",
             "tasks": tasks}
@@ -173,7 +186,13 @@ async def main():
     discoveries = [score_lead(item) for item in unique.values()]
     discoveries.sort(key=lambda item: item.get("relevance_score", 0), reverse=True)
 
-    tasks_payload = build_tasks(discoveries)
+    existing_payload = None
+    if TASKS_FILE.exists():
+        try:
+            existing_payload = json.loads(TASKS_FILE.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError) as exc:
+            raise RuntimeError(f"Existing tasks.json is unreadable; refusing destructive overwrite: {exc}")
+    tasks_payload = build_tasks(discoveries, existing_payload)
     TASKS_FILE.write_text(json.dumps(tasks_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     fields = ["platform", "title", "url", "search_query", "snippet", "source_date",
               "likes", "comments", "views", "reposts", "relevance_score",

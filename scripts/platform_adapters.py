@@ -11,7 +11,8 @@ import os
 import re
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from hashlib import sha1
 from html import unescape
 from urllib.parse import urlparse
 
@@ -25,17 +26,63 @@ def matches_topic(text):
     value = (text or "").lower()
     return any(term in value for term in TOPICS)
 
+PROMO_PATTERNS = (
+    r"запиш(ись|итесь|ь)", r"консультаци\w* за", r"стоимость\s*[:—-]",
+    r"скидк\w*", r"акци\w*", r"мест\w* осталось", r"успейте",
+    r"покуп\w*", r"оплат\w*", r"прода\w*", r"мой курс", r"набор в группу",
+    r"приглашаю на консультацию",
+)
+
+def is_promotional(text):
+    value = (text or "").lower()
+    return any(re.search(pattern, value) for pattern in PROMO_PATTERNS)
+
+def parse_source_datetime(value):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+def is_recent_source(value, now=None, max_age_days=14):
+    published = parse_source_datetime(value)
+    if published is None:
+        return False
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    age = current.astimezone(timezone.utc) - published
+    return timedelta(0) <= age <= timedelta(days=max_age_days)
+
 def make_comment(text):
     value = (text or "").lower()
-    if "границ" in value or "сказать нет" in value or "отказ" in value:
-        return "Иногда самое сложное — не произнести отказ, а выдержать чувство вины после него. В такой ситуации полезно спросить себя: я действительно хочу согласиться или боюсь чужого недовольства?"
-    if "отнош" in value:
-        return "В отношениях важно замечать не только чувства другого человека, но и свои потребности. Иногда стоит спросить себя: я сейчас говорю о том, чего хочу, или снова молчу ради тишины?"
-    if "вины" in value or "виноват" in value:
-        return "Чувство вины не всегда означает, что мы поступили неправильно. Иногда оно появляется, когда мы перестаём делать всё так, как удобно другим."
-    if "удоб" in value:
-        return "Привычка быть удобной может скрывать страх разочаровать. Первый шаг — дать себе время понять, чего вы действительно хотите."
-    return "Полезно остановиться и спросить себя: чего я действительно хочу в этой ситуации?"
+    angles = (
+        ("границ", "личных границах"),
+        ("не могу сказать нет", "отказе и чувстве вины"),
+        ("сказать нет", "отказе и чувстве вины"),
+        ("отказать", "отказе и чувстве вины"),
+        ("отказ", "отказе и реакции окружающих"),
+        ("вины", "чувстве вины после своего решения"),
+        ("винов", "чувстве вины и ответственности"),
+        ("отнош", "отношениях и возможности говорить о желаниях"),
+        ("удоб", "привычке быть удобной"),
+        ("страх", "страхе перемен"),
+        ("самооцен", "отношении к себе"),
+    )
+    angle = next((label for term, label in angles if term in value), None)
+    if not angle:
+        return ""
+    variant = int(sha1((text or "").encode("utf-8")).hexdigest()[:2], 16) % 3
+    variants = (
+        f"Вы затронули тему {angle}. Кажется, здесь важно заметить: что человек пытается сохранить — отношения, спокойствие или собственное удобство?",
+        f"В вашем примере про {angle} есть важный нюанс: решение может быть верным, даже если после него неловко. Что помогает вам понять, где проходит эта граница?",
+        f"Когда речь о {angle}, легко сосредоточиться только на реакции других. Но чего хочется самому человеку и на что он действительно согласен?"
+    )
+    return variants[variant]
 
 def _request_json(url, data=None, headers=None, timeout=25):
     req = urllib.request.Request(url, data=data, headers=headers or {})
@@ -134,7 +181,15 @@ async def search_telegram_channels(page, channel_urls):
                         continue
                     anchors = card.locator("a.tgme_widget_message_date")
                     href = await anchors.first.get_attribute("href") if await anchors.count() else None
-                    if not href:
+                    time_node = card.locator("time")
+                    raw_date = await time_node.first.get_attribute("datetime") if await time_node.count() else None
+                    published = parse_source_datetime(raw_date)
+                    if not href or published is None:
+                        continue
+                    if not is_recent_source(published.isoformat()) or is_promotional(text):
+                        continue
+                    comment = make_comment(text)
+                    if not comment:
                         continue
                     results.append({
                         "platform": "Telegram",
@@ -142,8 +197,8 @@ async def search_telegram_channels(page, channel_urls):
                         "url": href,
                         "snippet": text[:1200],
                         "search_query": f"public channel:{channel}",
-                        "draft_comment": make_comment(text),
-                        "source_date": None,
+                        "draft_comment": comment,
+                        "source_date": published.isoformat(),
                         "review_status": "human_review_required",
                     })
                     matched += 1

@@ -10,7 +10,7 @@ class AdapterTests(unittest.TestCase):
         self.assertFalse(matches_topic("Рецепт яблочного пирога"))
 
     def test_comment_is_contextual(self):
-        self.assertIn("чувство вины", make_comment("Не могу сказать нет"))
+        self.assertIn("вины", make_comment("Не могу сказать нет"))
         self.assertIn("отношениях", make_comment("Проблемы в отношениях"))
 
     def test_instagram_reports_missing_credentials(self):
