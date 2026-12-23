@@ -126,6 +126,8 @@ def build_tasks(discoveries, existing_payload=None):
                          "discussion_activity_score": item.get("discussion_activity_score", 0),
                          "content_opportunity_score": item.get("content_opportunity_score", 0),
                          "triage_label": item.get("triage_label", ""),
+                         "freshness_age_days": item.get("freshness_age_days"),
+                         "freshness_label": item.get("freshness_label", "дата не указана"),
                          "last_seen_at": datetime.now(timezone.utc).isoformat()})
         else:
             stable_id = __import__("hashlib").sha1(url.encode("utf-8")).hexdigest()[:12]
@@ -138,6 +140,8 @@ def build_tasks(discoveries, existing_payload=None):
                     "discussion_activity_score": item.get("discussion_activity_score", 0),
                     "content_opportunity_score": item.get("content_opportunity_score", 0),
                     "triage_label": item.get("triage_label", ""),
+                    "freshness_age_days": item.get("freshness_age_days"),
+                    "freshness_label": item.get("freshness_label", "дата не указана"),
                     "created_at": datetime.now(timezone.utc).isoformat()}
         tasks.append(task)
     seen_urls = {task.get("post_url") for task in tasks}
