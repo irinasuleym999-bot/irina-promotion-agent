@@ -42,7 +42,7 @@ def score_lead(item, now=None):
             parsed_date = datetime.fromisoformat(str(source_date).replace("Z", "+00:00"))
             if parsed_date.tzinfo is None:
                 parsed_date = parsed_date.replace(tzinfo=timezone.utc)
-            age_days = max(0, (now - parsed_date.astimezone(timezone.utc)).days)
+            age_days = max(0, (now.astimezone(timezone.utc).date() - parsed_date.astimezone(timezone.utc).date()).days)
             freshness_label = (f"свежая публикация ({age_days} дн.)" if age_days <= 3
                                else f"устаревшая публикация ({age_days} дн.)")
         except (TypeError, ValueError):
