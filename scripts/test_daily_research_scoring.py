@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timezone
 
 from scripts.daily_research import score_lead, build_tasks
 
@@ -25,10 +26,35 @@ class ThreeFactorTriageTests(unittest.TestCase):
         self.assertEqual(result["discussion_activity_score"], 0)
         self.assertIn("счётчики недоступны", result["relevance_reasons"])
         self.assertIn("не подтверждена", result["activity_label"])
+        self.assertFalse(result["activity_data_available"])
 
     def test_invalid_metric_values_do_not_crash(self):
         result = score_lead({"title": "Отношения", "comments": "unknown", "likes": None})
         self.assertEqual(result["discussion_activity_score"], 0)
+
+    def test_old_post_is_not_recommended_for_commenting(self):
+        now = datetime(2026, 12, 23, tzinfo=timezone.utc)
+        result = score_lead({
+            "title": "Личные границы и отношения",
+            "source_date": "2026-12-17T09:50:11+00:00",
+        }, now=now)
+        self.assertEqual(result["freshness_age_days"], 6)
+        self.assertIn("устаревшая публикация", result["freshness_label"])
+        self.assertIn("не рекомендовать для комментария", result["triage_label"])
+
+    def test_fresh_post_keeps_score_based_triage(self):
+        now = datetime(2026, 12, 23, tzinfo=timezone.utc)
+        result = score_lead({
+            "title": "Личные границы",
+            "source_date": "2026-12-22T09:00:00+00:00",
+        }, now=now)
+        self.assertEqual(result["freshness_age_days"], 1)
+        self.assertIn("свежая публикация", result["freshness_label"])
+
+    def test_missing_date_is_not_assumed_old(self):
+        result = score_lead({"title": "Личные границы"})
+        self.assertIsNone(result["freshness_age_days"])
+        self.assertEqual(result["freshness_label"], "дата не указана")
 
     def test_existing_task_status_is_preserved(self):
         existing = {"tasks": [{

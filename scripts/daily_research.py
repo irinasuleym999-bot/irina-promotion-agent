@@ -31,8 +31,23 @@ def _safe_count(item, key):
         return 0
 
 
-def score_lead(item):
-    """Three-factor triage: audience fit, visible activity, and content opportunity."""
+def score_lead(item, now=None):
+    """Three-factor relevance score plus a separate freshness gate."""
+    now = now or datetime.now(timezone.utc)
+    source_date = item.get("source_date")
+    age_days = None
+    freshness_label = "дата не указана"
+    if source_date:
+        try:
+            parsed_date = datetime.fromisoformat(str(source_date).replace("Z", "+00:00"))
+            if parsed_date.tzinfo is None:
+                parsed_date = parsed_date.replace(tzinfo=timezone.utc)
+            age_days = max(0, (now.astimezone(timezone.utc).date() - parsed_date.astimezone(timezone.utc).date()).days)
+            freshness_label = (f"свежая публикация ({age_days} дн.)" if age_days <= 3
+                               else f"устаревшая публикация ({age_days} дн.)")
+        except (TypeError, ValueError):
+            freshness_label = "дата публикации не распознана"
+
     text = " ".join(str(item.get(key) or "") for key in ("title", "snippet")).lower()
     topic_groups = {
         "личные границы": ("границ", "личное пространство"),
@@ -51,6 +66,7 @@ def score_lead(item):
     comments = _safe_count(item, "comments")
     likes = _safe_count(item, "likes")
     activity_score = min(comments, 20) + min(likes // 10, 10)
+    activity_data_available = any(item.get(key) not in (None, "") for key in ("comments", "likes"))
     activity_metrics = []
     if item.get("comments") not in (None, ""):
         activity_metrics.append(f"комментариев: {comments}")
@@ -83,8 +99,15 @@ def score_lead(item):
     item["matched_topics"] = matched_topics
     item["relevance_reasons"] = "; ".join(reasons)
     item["activity_label"] = activity_label
-    item["triage_label"] = ("приоритетная ручная проверка" if total >= 55
-                            else "стоит проверить" if total >= 30 else "низкий приоритет")
+    item["activity_data_available"] = activity_data_available
+    item["freshness_age_days"] = age_days
+    item["freshness_label"] = freshness_label
+    base_triage = ("приоритетная ручная проверка" if total >= 55
+                   else "стоит проверить" if total >= 30 else "низкий приоритет")
+    if age_days is not None and age_days > 3:
+        item["triage_label"] = "не рекомендовать для комментария — " + freshness_label
+    else:
+        item["triage_label"] = base_triage
     return item
 
 def build_tasks(discoveries, existing_payload=None):
@@ -103,6 +126,8 @@ def build_tasks(discoveries, existing_payload=None):
                          "discussion_activity_score": item.get("discussion_activity_score", 0),
                          "content_opportunity_score": item.get("content_opportunity_score", 0),
                          "triage_label": item.get("triage_label", ""),
+                         "freshness_age_days": item.get("freshness_age_days"),
+                         "freshness_label": item.get("freshness_label", "дата не указана"),
                          "last_seen_at": datetime.now(timezone.utc).isoformat()})
         else:
             stable_id = __import__("hashlib").sha1(url.encode("utf-8")).hexdigest()[:12]
@@ -115,6 +140,8 @@ def build_tasks(discoveries, existing_payload=None):
                     "discussion_activity_score": item.get("discussion_activity_score", 0),
                     "content_opportunity_score": item.get("content_opportunity_score", 0),
                     "triage_label": item.get("triage_label", ""),
+                    "freshness_age_days": item.get("freshness_age_days"),
+                    "freshness_label": item.get("freshness_label", "дата не указана"),
                     "created_at": datetime.now(timezone.utc).isoformat()}
         tasks.append(task)
     seen_urls = {task.get("post_url") for task in tasks}
@@ -137,16 +164,16 @@ def make_html_report(discoveries, diagnostics, task_count):
         metrics = []
         for label, key in [("Комментарии", "comments"), ("Лайки", "likes"), ("Просмотры", "views"), ("Репосты", "reposts")]:
             value = item.get(key)
-            if value is not None:
-                metrics.append(f"<span>{label}: <b>{int(value)}</b></span>")
+            if value not in (None, ""):
+                metrics.append(f"<span>{label}: <b>{_safe_count(item, key)}</b></span>")
         metric_html = " ".join(metrics) or "<span>Метрики не предоставлены площадкой</span>"
         cards.append(f"""
         <article class="lead">
-          <div class="top"><b>#{index} · {esc(item.get('platform'))}</b><span class="score">Релевантность: {int(item.get('relevance_score', 0))}/100</span></div>
+          <div class="top"><b>#{index} · {esc(item.get('platform'))}</b><span class="score">Релевантность: {int(item.get('relevance_score', 0))}/95</span></div>
           <h2>{esc(item.get('title'))}</h2>
-          <p class="meta">{esc(item.get('source_date') or 'Дата публикации не указана')} · {esc(item.get('activity_label'))}</p>
+          <p class="meta">{esc(item.get('source_date') or 'Дата публикации не указана')} · {esc(item.get('freshness_label'))} · {esc(item.get('activity_label'))}</p>
           <div class="metrics">{metric_html}</div>
-          <p class="why"><b>Три критерия:</b> темы {int(item.get('topic_fit_score', 0))}/40 · активность {int(item.get('discussion_activity_score', 0))}/30 · потенциал контента {int(item.get('content_opportunity_score', 0))}/25.</p>
+          <p class="why"><b>Три критерия:</b> темы {int(item.get('topic_fit_score', 0))}/40 · активность {int(item.get('discussion_activity_score', 0)) if item.get('activity_data_available') else 'нет данных'}/30 · потенциал контента {int(item.get('content_opportunity_score', 0))}/25.</p>
           <p class="why"><b>Приоритет:</b> {esc(item.get('triage_label'))}. {esc(item.get('relevance_reasons'))}</p>
           <div class="context"><b>Текст публикации:</b><p>{esc(item.get('snippet'))}</p></div>
           <div class="draft"><b>Черновик комментария — обязательно прочитать и отредактировать:</b><p>{esc(item.get('draft_comment'))}</p></div>
@@ -246,7 +273,7 @@ async def main():
     fields = ["platform", "title", "url", "search_query", "snippet", "source_date",
               "likes", "comments", "views", "reposts", "topic_fit_score", "discussion_activity_score",
               "content_opportunity_score", "relevance_score", "matched_topics",
-              "relevance_reasons", "activity_label", "triage_label", "draft_comment", "review_status"]
+              "relevance_reasons", "activity_label", "activity_data_available", "freshness_age_days", "freshness_label", "triage_label", "draft_comment", "review_status"]
     write_csv(OUT / f"discoveries-{DAY}.csv", fields, discoveries)
     write_csv(OUT / f"search-diagnostics-{DAY}.csv", ["platform", "query", "diagnostic"], diagnostics)
 
@@ -261,7 +288,7 @@ async def main():
     for item in discoveries:
         lines += [f"### {item['platform']}: {item['title']}",
                   f"- {item['url']}", f"- Три оценки: темы {item['topic_fit_score']}/40; активность {item['discussion_activity_score']}/30; потенциал {item['content_opportunity_score']}/25.",
-                  f"- Приоритет: {item['triage_label']} (итого {item['relevance_score']}/95). {item['relevance_reasons']}",
+                  f"- Свежесть: {item['freshness_label']}. Приоритет: {item['triage_label']} (итого {item['relevance_score']}/95). {item['relevance_reasons']}",
                   f"- Context: {item['snippet'][:700]}",
                   f"- Draft (review/edit): {item['draft_comment']}", ""]
     if not discoveries:
