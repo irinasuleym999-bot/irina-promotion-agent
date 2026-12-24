@@ -34,6 +34,12 @@ jobs:
         run: python scripts/audience_insights.py
       - name: Analyse Instagram performance export when available
         run: python scripts/instagram_performance.py
+      - name: Build publication analytics dataset
+        run: python scripts/content_analytics.py
+      - name: Learn content performance patterns
+        run: python scripts/content_learning.py
+      - name: Recommend next publications
+        run: python scripts/content_planner.py
       - uses: actions/upload-artifact@v4
         with:
           name: promotion-report
