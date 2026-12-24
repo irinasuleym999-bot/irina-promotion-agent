@@ -58,7 +58,16 @@ def is_recent_source(value, now=None, max_age_days=14):
     age = current.astimezone(timezone.utc) - published
     return timedelta(0) <= age <= timedelta(days=max_age_days)
 
+def is_comment_candidate(text, source_date, now=None, max_age_days=14):
+    """Allow draft preparation only for recent, non-promotional public discussions."""
+    if not (text or "").strip() or is_promotional(text):
+        return False
+    return is_recent_source(source_date, now=now, max_age_days=max_age_days)
+
+
 def make_comment(text):
+    if is_promotional(text):
+        return ""
     value = (text or "").lower()
     angles = (
         ("границ", "личных границах"),
@@ -108,6 +117,9 @@ def search_vk(query, count=30):
         text = (post.get("text") or "").strip()
         if not text or not matches_topic(text):
             continue
+        source_date = datetime.fromtimestamp(post["date"], timezone.utc).isoformat() if post.get("date") else None
+        if not is_comment_candidate(text, source_date):
+            continue
         owner = post.get("owner_id")
         post_id = post.get("id")
         if owner is None or post_id is None:
@@ -119,7 +131,7 @@ def search_vk(query, count=30):
             "snippet": text[:1200],
             "search_query": query,
             "draft_comment": make_comment(text),
-            "source_date": datetime.fromtimestamp(post["date"], timezone.utc).isoformat() if post.get("date") else None,
+            "source_date": source_date,
             "review_status": "human_review_required",
             "likes": (post.get("likes") or {}).get("count", 0),
             "comments": (post.get("comments") or {}).get("count", 0),
@@ -277,6 +289,9 @@ def search_instagram():
                 caption = (post.get("caption") or "").strip()
                 if not caption or not matches_topic(caption):
                     continue
+                source_date = post.get("timestamp")
+                if not is_comment_candidate(caption, source_date):
+                    continue
                 permalink = post.get("permalink")
                 if not permalink:
                     continue
@@ -287,7 +302,7 @@ def search_instagram():
                     "snippet": caption[:1200],
                     "search_query": "#" + tag,
                     "draft_comment": make_comment(caption),
-                    "source_date": post.get("timestamp"),
+                    "source_date": source_date,
                     "review_status": "human_review_required",
                     "likes": post.get("like_count", 0),
                     "comments": post.get("comments_count", 0),
