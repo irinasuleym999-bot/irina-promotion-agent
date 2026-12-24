@@ -32,6 +32,8 @@ jobs:
       - run: python scripts/daily_research.py
       - name: Build audience insights report
         run: python scripts/audience_insights.py
+      - name: Analyse Instagram performance export when available
+        run: python scripts/instagram_performance.py
       - uses: actions/upload-artifact@v4
         with:
           name: promotion-report
