@@ -3,9 +3,9 @@ from __future__ import annotations
 import secrets, uuid
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import DateTime, Integer, String, Text, UniqueConstraint, select, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -39,6 +39,7 @@ class Task(Base):
     status: Mapped[str]=mapped_column(String(32), default=Status.pending_approval.value, index=True)
     idempotency_key: Mapped[str]=mapped_column(String(200))
     version: Mapped[int]=mapped_column(Integer, default=1)
+    assigned_agent: Mapped[str|None]=mapped_column(String(120), nullable=True, index=True)
     approved_by: Mapped[str|None]=mapped_column(String(160), nullable=True)
     approved_at: Mapped[datetime|None]=mapped_column(DateTime(timezone=True), nullable=True)
     approval_comment: Mapped[str|None]=mapped_column(Text, nullable=True)
@@ -72,6 +73,20 @@ class TaskIn(BaseModel):
     platform: str; action: str="prepare_comment"; post_url: str; draft_text: str=""
     idempotency_key: str=Field(min_length=8, max_length=200)
     legacy_task_id: str|None=None; payload: dict[str,Any]=Field(default_factory=dict)
+    @field_validator("payload")
+    @classmethod
+    def reject_secrets(cls, value):
+        forbidden=("token","secret","cookie","password","authorization","profile","credential")
+        def walk(item):
+            if isinstance(item, dict):
+                for key, child in item.items():
+                    if any(word in str(key).lower() for word in forbidden):
+                        raise ValueError("Credential-like fields are forbidden in cloud payloads")
+                    walk(child)
+            elif isinstance(item, list):
+                for child in item: walk(child)
+        walk(value)
+        return value
 class Decision(BaseModel): expected_version: int; comment: str|None=None
 class Heartbeat(BaseModel):
     agent_name: str; status: str="online"; metrics: dict[str,Any]=Field(default_factory=dict); last_error: str|None=None
@@ -149,7 +164,7 @@ async def claim(agent_name: str, session: AsyncSession=Depends(db), _: str=Depen
     async with session.begin():
         task=await session.scalar(select(Task).where(Task.status==Status.approved.value).order_by(Task.created_at).with_for_update(skip_locked=True).limit(1))
         if task is None: return None
-        task.status=Status.running.value; task.version+=1
+        task.status=Status.running.value; task.assigned_agent=agent_name; task.version+=1
         session.add(AuditEvent(actor=agent_name,action="task_claimed",task_id=task.id,details={"version":task.version}))
     await session.refresh(task); return task
 @app.post("/api/tasks/{task_id}/report", response_model=TaskOut)
