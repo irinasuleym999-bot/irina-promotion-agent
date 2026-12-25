@@ -239,23 +239,27 @@ async def main():
         diagnostics.append({"platform": "Telegram", "query": "configured public channels",
                             "diagnostic": "No public Telegram channels marked needs_review in config/targets.csv."})
 
+    storage_state = load_storage_state()
     # Instagram public hashtag discovery via Graph API, when credentials are configured.
-    print("Instagram Graph API hashtag search...", flush=True)
-    try:
-        instagram_rows, instagram_notes = search_instagram()
-        discoveries.extend(instagram_rows)
-        diagnostics.extend({"platform": "Instagram", "query": "configured hashtags", "diagnostic": note}
-                           for note in instagram_notes)
-        if not instagram_notes:
+    if os.environ.get("IG_ACCESS_TOKEN", "").strip():
+        print("Instagram Graph API hashtag search...", flush=True)
+        try:
+            instagram_rows, instagram_notes = search_instagram()
+            discoveries.extend(instagram_rows)
+            diagnostics.extend({"platform": "Instagram", "query": "configured hashtags", "diagnostic": note}
+                               for note in instagram_notes)
+            if not instagram_notes:
+                diagnostics.append({"platform": "Instagram", "query": "configured hashtags",
+                                    "diagnostic": "No hashtag diagnostics returned; check IG_HASHTAGS."})
+        except Exception as exc:
             diagnostics.append({"platform": "Instagram", "query": "configured hashtags",
-                                "diagnostic": "No hashtag diagnostics returned; check IG_HASHTAGS."})
-    except Exception as exc:
+                                "diagnostic": f"{type(exc).__name__}: {str(exc)[:240]}"})
+    elif not storage_state:
         diagnostics.append({"platform": "Instagram", "query": "configured hashtags",
-                            "diagnostic": f"{type(exc).__name__}: {str(exc)[:240]}"})
+                            "diagnostic": "Instagram: пропущено — нужны IG_ACCESS_TOKEN и IG_USER_ID или сохранённая сессия."})
 
     # Fallback when Graph API token is absent: use the saved Instagram browser
     # session (read-only: hashtag pages and public captions only).
-    storage_state = load_storage_state()
     if storage_state and not os.environ.get("IG_ACCESS_TOKEN", "").strip():
         print("Instagram web session hashtag search...", flush=True)
         try:
