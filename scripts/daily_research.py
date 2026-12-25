@@ -303,6 +303,33 @@ async def main():
     temp_tasks = TASKS_FILE.with_suffix(".json.tmp")
     temp_tasks.write_text(json.dumps(tasks_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     temp_tasks.replace(TASKS_FILE)
+
+    # Mirror newly discovered tasks into the selected shared Notion workspace.
+    # Local tasks.json remains the execution agent's local snapshot; Notion
+    # receives only pending-approval records and never triggers publication.
+    notion_token = os.environ.get("NOTION_API_KEY", "").strip()
+    notion_source = os.environ.get("NOTION_DATA_SOURCE_ID", "").strip()
+    if notion_token or notion_source:
+        if not (notion_token and notion_source):
+            raise RuntimeError(
+                "Notion sync is partially configured: both NOTION_API_KEY and "
+                "NOTION_DATA_SOURCE_ID are required. Refusing to report success."
+            )
+        from notion_workspace import NotionClient, sync_local_queue
+        notion_client = NotionClient(notion_token, notion_source)
+        notion_result = sync_local_queue(notion_client, TASKS_FILE, dry_run=False)
+        print(
+            "Notion sync complete: "
+            f"created={notion_result['created']}, "
+            f"already_exists={notion_result['already_exists']}.",
+            flush=True,
+        )
+    else:
+        print(
+            "Notion sync skipped: NOTION_API_KEY / NOTION_DATA_SOURCE_ID "
+            "not configured; tasks remain in local tasks.json.",
+            flush=True,
+        )
     fields = ["platform", "title", "url", "search_query", "snippet", "source_date",
               "likes", "comments", "views", "reposts", "topic_fit_score", "discussion_activity_score",
               "content_opportunity_score", "relevance_score", "matched_topics",
