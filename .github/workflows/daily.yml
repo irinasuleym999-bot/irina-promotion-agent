@@ -20,6 +20,8 @@ jobs:
       IG_STORAGE_STATE_B64: ${{ secrets.IG_STORAGE_STATE_B64 }}
       SENLER_ACCESS_TOKEN: ${{ secrets.SENLER_ACCESS_TOKEN }}
       SENLER_GROUP_ID: "1149528"
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       IG_HASHTAGS: "личныеграницы,отношения,чувствовины,самооценка,психологияотношений"
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +33,7 @@ jobs:
       - run: python -m unittest discover -s scripts -p 'test_*.py'
       - run: python scripts/check_senler_api.py
       - run: python scripts/daily_research.py
-      - name: Build audience insights report
+      - name: Validate task queue\n        run: python scripts/process_tasks.py\n      - name: Build audience insights report
         run: python scripts/audience_insights.py
       - uses: actions/upload-artifact@v4
         with:
