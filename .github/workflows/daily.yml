@@ -28,6 +28,12 @@ jobs:
       - run: pip install -r requirements.txt
       - run: playwright install chromium
       - run: python -m unittest discover -s scripts -p 'test_*.py'
+      - name: Install cloud API dependencies
+        run: pip install -r cloud/requirements.txt
+      - name: Run cloud API contract tests
+        run: python -m unittest discover -s cloud -p 'test_*.py'
+      - name: Compile cloud API
+        run: python -m compileall -q cloud
       - run: python scripts/check_senler_api.py
       - run: python scripts/daily_research.py
       - name: Build audience insights report
