@@ -17,6 +17,7 @@ jobs:
       VK_ACCESS_TOKEN: ${{ secrets.VK_ACCESS_TOKEN }}
       IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
       IG_USER_ID: ${{ secrets.IG_USER_ID }}
+      IG_STORAGE_STATE_B64: ${{ secrets.IG_STORAGE_STATE_B64 }}
       SENLER_ACCESS_TOKEN: ${{ secrets.SENLER_ACCESS_TOKEN }}
       SENLER_GROUP_ID: "1149528"
       IG_HASHTAGS: "личныеграницы,отношения,чувствовины,самооценка,психологияотношений"

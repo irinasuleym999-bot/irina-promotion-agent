@@ -2,11 +2,13 @@ import asyncio
 import csv
 import html
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
 from playwright.async_api import async_playwright
 from platform_adapters import search_vk, search_telegram_channels, search_instagram, search_max
+from instagram_web import load_storage_state, search_instagram_web
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS_FILE = ROOT / "config" / "targets.csv"
@@ -250,6 +252,33 @@ async def main():
     except Exception as exc:
         diagnostics.append({"platform": "Instagram", "query": "configured hashtags",
                             "diagnostic": f"{type(exc).__name__}: {str(exc)[:240]}"})
+
+    # Fallback when Graph API token is absent: use the saved Instagram browser
+    # session (read-only: hashtag pages and public captions only).
+    storage_state = load_storage_state()
+    if storage_state and not os.environ.get("IG_ACCESS_TOKEN", "").strip():
+        print("Instagram web session hashtag search...", flush=True)
+        try:
+            async with async_playwright() as playwright:
+                browser = await playwright.chromium.launch(headless=True)
+                context = await browser.new_context(
+                    storage_state=storage_state,
+                    viewport={"width": 1280, "height": 900},
+                    locale="ru-RU",
+                )
+                page = await context.new_page()
+                web_rows, web_notes = await search_instagram_web(page)
+                await browser.close()
+            discoveries.extend(web_rows)
+            diagnostics.extend(
+                {"platform": "Instagram", "query": "session hashtags", "diagnostic": note}
+                for note in web_notes
+            )
+        except Exception as exc:
+            diagnostics.append(
+                {"platform": "Instagram", "query": "session hashtags",
+                 "diagnostic": f"{type(exc).__name__}: {str(exc)[:240]}"}
+            )
 
     _, max_note = search_max()
     diagnostics.append({"platform": "MAX", "query": "official Bot API capability check", "diagnostic": max_note})
