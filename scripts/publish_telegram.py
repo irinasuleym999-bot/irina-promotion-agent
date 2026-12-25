@@ -87,12 +87,20 @@ def telegram_send_message(token, chat_id, text):
             payload = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Telegram отклонил запрос (HTTP {exc.code}): {detail[:300]}") from exc
+        message = f"Telegram HTTP {exc.code}: {detail[:300]}"
+        # A server-side 5xx may happen after Telegram accepted the message.
+        # Treat it as ambiguous and block automatic retries.
+        if exc.code >= 500:
+            raise ConnectionError(f"Неизвестно, принял ли Telegram сообщение: {message}") from exc
+        raise RuntimeError(f"Telegram отклонил запрос: {message}") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise ConnectionError(f"Неизвестно, принял ли Telegram сообщение: {exc}") from exc
     if not payload.get("ok"):
         raise RuntimeError(f"Telegram API error: {payload.get('description', 'unknown error')}")
-    return payload["result"]
+    result = payload.get("result")
+    if not isinstance(result, dict) or not isinstance(result.get("message_id"), int):
+        raise ConnectionError("Telegram вернул неполный ответ: нельзя надёжно определить результат отправки.")
+    return result
 
 
 def publish(posts, token, chat_id, journal, journal_path=JOURNAL_FILE, publish=False, limit=1, sender=telegram_send_message):
