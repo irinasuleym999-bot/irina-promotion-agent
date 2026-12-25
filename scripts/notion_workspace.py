@@ -102,12 +102,10 @@ class NotionClient:
         if existing:
             return {"created": False, "page": existing[0], "reason": "already_exists"}
 
-        status = task.get("status", "pending_approval")
-        if status not in SELECTABLE_STATUSES:
-            status = "pending_approval"
-        approval = STATUS_TO_APPROVAL.get(status, "Approved" if status in {
-            "publishing", "publish_unknown", "completed"
-        } else "Pending")
+        # Imported records must never inherit approval from the local queue.
+        # A human must approve each item in Notion after reviewing its content.
+        status = "pending_approval"
+        approval = "Pending"
         title = str(task.get("source_title") or task.get("task_id") or "Новая задача")[:180]
         comment = str(task.get("comment") or task.get("draft_comment") or "")
         source_url = str(task.get("post_url") or task.get("url") or "")
@@ -223,7 +221,7 @@ def load_client() -> NotionClient:
     )
 
 
-def sync_local_queue(client: NotionClient, tasks_path: Path = DEFAULT_TASKS) -> dict:
+def sync_local_queue(client: NotionClient, tasks_path: Path = DEFAULT_TASKS, dry_run: bool = True) -> dict:
     if not tasks_path.exists():
         raise FileNotFoundError(f"Не найден файл очереди: {tasks_path}")
     data = json.loads(tasks_path.read_text(encoding="utf-8-sig"))
@@ -235,12 +233,19 @@ def sync_local_queue(client: NotionClient, tasks_path: Path = DEFAULT_TASKS) -> 
         for task in data["tasks"]:
             if not isinstance(task, dict):
                 continue
+            if dry_run:
+                key = idempotency_key(task)
+                if client.query_by_idempotency_key(key):
+                    existing += 1
+                else:
+                    created += 1
+                continue
             result = client.create_task(task)
             if result["created"]:
                 created += 1
             else:
                 existing += 1
-    return {"created": created, "already_exists": existing, "total": created + existing}
+    return {"created": created, "already_exists": existing, "total": created + existing, "dry_run": dry_run}
 
 
 def main(argv=None):
@@ -248,6 +253,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     sync = sub.add_parser("sync", help="Добавить отсутствующие задачи из tasks.json в Notion.")
     sync.add_argument("--tasks", type=Path, default=DEFAULT_TASKS)
+    sync.add_argument("--apply", action="store_true", help="Создать отсутствующие записи в Notion. Без этого флага выполняется только предварительный просмотр.")
     listing = sub.add_parser("list", help="Показать задачи из Notion.")
     listing.add_argument("--status", choices=sorted(SELECTABLE_STATUSES))
     listing.add_argument("--limit", type=int, default=50)
@@ -255,8 +261,11 @@ def main(argv=None):
     try:
         client = load_client()
         if args.command == "sync":
-            result = sync_local_queue(client, args.tasks)
-            print(f"Синхронизация завершена: создано {result['created']}, уже были {result['already_exists']}.")
+            result = sync_local_queue(client, args.tasks, dry_run=not args.apply)
+            mode = "ПРЕДПРОСМОТР" if result["dry_run"] else "ЗАПИСЬ В NOTION"
+            print(f"{mode}: новых записей {result['created']}, уже существуют {result['already_exists']}.")
+            if result["dry_run"]:
+                print("Ничего не создано. Для записи после проверки запустите команду с --apply.")
         else:
             rows = client.list_tasks(args.status, args.limit)
             print(f"Задач получено: {len(rows)}")
