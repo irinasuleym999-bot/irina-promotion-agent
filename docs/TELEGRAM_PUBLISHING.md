@@ -30,3 +30,10 @@ explicitly approves a live test should a real send be attempted:
 ```bash
 python scripts/publish_telegram.py --publish --limit 1
 ```
+
+
+## Scheduled workflow integration
+
+The daily workflow always runs a dry-run. It sends at most one `approved` post only when the repository Actions variable `TELEGRAM_AUTO_PUBLISH_ENABLED` is exactly `true`. A manual `workflow_dispatch` run can publish one approved post only when its `publish_telegram` input is explicitly checked. All runs share a global concurrency group. The journal is committed back to the repository after a live publishing run so duplicate protection survives ephemeral GitHub runners.
+
+Before enabling the repository variable, add `@pravdairina_bot` as a channel administrator with only the **Post Messages** permission and confirm that it can publish. Keep `TELEGRAM_BOT_TOKEN` in Actions secrets; never put the token in files or logs. Queue items must be explicitly marked `approved` in `telegram_posts.json`.
