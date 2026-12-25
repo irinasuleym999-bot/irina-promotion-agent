@@ -8,6 +8,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocke
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import DateTime, Integer, String, Text, UniqueConstraint, select, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -18,6 +19,7 @@ class Settings(BaseSettings):
     dashboard_api_token: str
     agent_api_token: str
     agent_heartbeat_timeout_seconds: int = 90
+    auto_create_schema: bool = False
 s = Settings()
 engine = create_async_engine(s.database_url, pool_pre_ping=True)
 Session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
@@ -70,6 +72,7 @@ class AuditEvent(Base):
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True), server_default=func.now())
 
 class TaskIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     platform: str; action: str="prepare_comment"; post_url: str; draft_text: str=""
     idempotency_key: str=Field(min_length=8, max_length=200)
     legacy_task_id: str|None=None; payload: dict[str,Any]=Field(default_factory=dict)
@@ -91,6 +94,8 @@ class Decision(BaseModel): expected_version: int; comment: str|None=None
 class Heartbeat(BaseModel):
     agent_name: str; status: str="online"; metrics: dict[str,Any]=Field(default_factory=dict); last_error: str|None=None
 class Report(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agent_name: str
     status: Status; expected_version: int; external_id: str|None=None; result_url: str|None=None
     error_code: str|None=None; error_message: str|None=None
 class TaskOut(BaseModel):
@@ -116,8 +121,9 @@ app=FastAPI(title="Irina Agent Control Plane", version="0.1.0")
 
 @app.on_event("startup")
 async def startup():
-    # Development bootstrap only. Production must use Alembic migrations.
-    async with engine.begin() as conn: await conn.run_sync(Base.metadata.create_all)
+    # Opt-in development bootstrap only. Production schema changes must use Alembic.
+    if s.auto_create_schema:
+        async with engine.begin() as conn: await conn.run_sync(Base.metadata.create_all)
 @app.get("/health")
 async def health():
     async with engine.connect() as conn: await conn.execute(select(1))
@@ -132,8 +138,20 @@ async def create_task(body: TaskIn, session: AsyncSession=Depends(db), _: str=De
     existing=await session.scalar(select(Task).where(Task.idempotency_key==body.idempotency_key))
     if existing: return existing
     task=Task(**body.model_dump(), status=Status.pending_approval.value)
-    session.add(task); session.add(AuditEvent(actor="owner", action="task_created", details={"idempotency_key":body.idempotency_key}))
-    await session.commit(); await session.refresh(task); return task
+    session.add(task)
+    session.add(AuditEvent(actor="owner", action="task_created", details={"idempotency_key":body.idempotency_key}))
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Two requests can both miss the initial lookup. The unique constraint
+        # is the final arbiter; return the winner instead of leaking a 500.
+        await session.rollback()
+        existing = await session.scalar(select(Task).where(Task.idempotency_key == body.idempotency_key))
+        if existing is not None:
+            return existing
+        raise
+    await session.refresh(task)
+    return task
 @app.post("/api/tasks/{task_id}/approve", response_model=TaskOut)
 async def approve(task_id: uuid.UUID, body: Decision, session: AsyncSession=Depends(db), actor: str=Depends(owner)):
     async with session.begin():
@@ -164,6 +182,10 @@ async def claim(agent_name: str, session: AsyncSession=Depends(db), _: str=Depen
     async with session.begin():
         task=await session.scalar(select(Task).where(Task.status==Status.approved.value).order_by(Task.created_at).with_for_update(skip_locked=True).limit(1))
         if task is None: return None
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=s.agent_heartbeat_timeout_seconds)
+        worker = await session.scalar(select(Agent).where(Agent.agent_name == agent_name).with_for_update())
+        if worker is None or worker.status != "online" or worker.last_heartbeat is None or worker.last_heartbeat < cutoff:
+            raise HTTPException(409, "Agent must have a fresh online heartbeat before claiming tasks")
         task.status=Status.running.value; task.assigned_agent=agent_name; task.version+=1
         session.add(AuditEvent(actor=agent_name,action="task_claimed",task_id=task.id,details={"version":task.version}))
     await session.refresh(task); return task
@@ -172,7 +194,8 @@ async def report(task_id: uuid.UUID, body: Report, session: AsyncSession=Depends
     async with session.begin():
         task=await session.scalar(select(Task).where(Task.id==task_id).with_for_update())
         if not task: raise HTTPException(404,"Task not found")
-        if task.version!=body.expected_version or task.status!=Status.running.value: raise HTTPException(409,"Task lease/version conflict")
+        if task.version!=body.expected_version or task.status!=Status.running.value or task.assigned_agent != body.agent_name:
+            raise HTTPException(409,"Task lease/version/agent conflict")
         task.status=body.status.value; task.external_id=body.external_id; task.result_url=body.result_url
         task.error_code=body.error_code; task.error_message=body.error_message; task.version+=1
         session.add(AuditEvent(actor="local-agent",action="task_reported",task_id=task.id,details={"status":body.status.value}))
