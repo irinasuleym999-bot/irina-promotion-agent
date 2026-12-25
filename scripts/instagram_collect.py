@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 
 from playwright.async_api import async_playwright
 from platform_adapters import make_comment, matches_topic
+from task_queue import read_queue, mutate_queue
 
 ROOT = Path(__file__).resolve().parents[1]
 TASKS_FILE = ROOT / "tasks.json"
@@ -28,67 +29,6 @@ HASHTAGS = [
 MAX_POSTS_PER_TAG = 4
 MAX_TOTAL_POSTS = 15
 
-
-def write_tasks_atomic(payload):
-    """Write valid JSON atomically so an interrupted run cannot corrupt the queue."""
-    temp_file = TASKS_FILE.with_suffix(".json.tmp")
-    temp_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temp_file.replace(TASKS_FILE)
-
-
-def load_tasks():
-    default = {"schema_version": 1, "generated_at": None,
-               "safety_note": "Drafts only; every comment requires human approval.",
-               "tasks": []}
-    if not TASKS_FILE.exists():
-        return default
-    raw = TASKS_FILE.read_text(encoding="utf-8-sig")
-    try:
-        data = json.loads(raw)
-        if not isinstance(data.get("tasks"), list):
-            raise ValueError("tasks must be a list")
-        return data
-    except (json.JSONDecodeError, ValueError):
-        # Recover concatenated JSON documents created by older collector versions.
-        decoder = json.JSONDecoder()
-        objects, position = [], 0
-        while position < len(raw):
-            while position < len(raw) and (raw[position].isspace() or raw[position] == "\\"):
-                position += 1
-            if position >= len(raw):
-                break
-            try:
-                obj, next_position = decoder.raw_decode(raw, position)
-                if isinstance(obj, dict):
-                    objects.append(obj)
-                position = next_position
-            except json.JSONDecodeError:
-                next_object = raw.find("{", position + 1)
-                if next_object < 0:
-                    break
-                position = next_object
-        if not objects:
-            raise SystemExit("tasks.json повреждён; резервная копия не создана, файл не изменён.")
-        backup = TASKS_FILE.with_name(
-            f"tasks.json.backup-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-        )
-        backup.write_text(raw, encoding="utf-8")
-        recovered = dict(default)
-        seen = set()
-        for obj in objects:
-            recovered["generated_at"] = obj.get("generated_at") or recovered["generated_at"]
-            for task in obj.get("tasks", []):
-                if not isinstance(task, dict):
-                    continue
-                key = task.get("task_id") or task.get("post_url")
-                if key and key in seen:
-                    continue
-                if key:
-                    seen.add(key)
-                recovered["tasks"].append(task)
-        write_tasks_atomic(recovered)
-        print(f"Очередь автоматически восстановлена. Резервная копия: {backup}", flush=True)
-        return recovered
 
 def post_url_ok(url):
     parsed = urlparse(url)
@@ -117,7 +57,7 @@ async def extract_caption(page):
 async def main():
     if not PROFILE.exists():
         raise SystemExit(f"Не найден сохранённый профиль: {PROFILE}. Сначала выполни scripts/instagram_login.py.")
-    payload = load_tasks()
+    payload = read_queue(TASKS_FILE)
     seen = {task.get("post_url") for task in payload["tasks"]}
     today = datetime.now(timezone.utc).strftime("%Y%m%d")
     added = 0
@@ -155,37 +95,45 @@ async def main():
                             caption = await extract_caption(page)
                             if len(caption) < 30 or not matches_topic(caption):
                                 continue
-                            index = len(payload["tasks"]) + 1
-                            payload["tasks"].append({
-                                "task_id": f"{today}-IG-{index:03d}",
+                            task = {
+                                "task_id": f"{today}-IG-{len(payload['tasks']) + 1:03d}",
                                 "platform": "Instagram",
                                 "post_url": url,
                                 "action": "prepare_comment",
                                 "comment": make_comment(caption),
                                 "pause_seconds": 300,
                                 "status": "pending_approval",
-                                "source_title": re.sub(r"\s+", " ", caption)[:180],
+                                "source_title": re.sub(r"\\s+", " ", caption)[:180],
                                 "source_date": None,
                                 "relevance_score": 0,
                                 "created_at": datetime.now(timezone.utc).isoformat(),
                                 "collection_method": "playwright_public_post_review",
-                            })
-                            seen.add(url)
-                            added += 1
-                            tag_added += 1
-                            payload["generated_at"] = datetime.now(timezone.utc).isoformat()
-                            payload["safety_note"] = "Instagram drafts require human review. No likes, follows, comments, DMs, or publishing are automated."
-                            write_tasks_atomic(payload)
+                            }
+                            def append_if_new(current):
+                                if not any(item.get("post_url") == url for item in current["tasks"]):
+                                    task["task_id"] = f"{today}-IG-{len(current['tasks']) + 1:03d}"
+                                    current["tasks"].append(task)
+                                    current["generated_at"] = datetime.now(timezone.utc).isoformat()
+                                    current["safety_note"] = "Instagram drafts require human review. No likes, follows, comments, DMs, or publishing are automated."
+                                    return True
+                                return False
+                            was_added = mutate_queue(TASKS_FILE, append_if_new)
+                            if was_added:
+                                seen.add(url)
+                                added += 1
+                                tag_added += 1
                             print(f"Добавлен черновик {added}: {url}", flush=True)
                         except Exception as exc:
                             diagnostics.append(f"{url}: {type(exc).__name__}: {str(exc)[:120]}")
                     diagnostics.append(f"#{tag}: ссылок-кандидатов {len(links)}, добавлено {tag_added}.")
                 except Exception as exc:
                     diagnostics.append(f"#{tag}: {type(exc).__name__}: {str(exc)[:160]}")
-            payload["generated_at"] = datetime.now(timezone.utc).isoformat()
-            payload["safety_note"] = "Instagram drafts require human review. No likes, follows, comments, DMs, or publishing are automated."
-            write_tasks_atomic(payload)
-            print(f"Готово: добавлено новых черновиков {added}; всего заданий Instagram в очереди {sum(t.get('platform') == 'Instagram' for t in payload['tasks'])}.", flush=True)
+            def update_metadata(current):
+                current["generated_at"] = datetime.now(timezone.utc).isoformat()
+                current["safety_note"] = "Instagram drafts require human review. No likes, follows, comments, DMs, or publishing are automated."
+            mutate_queue(TASKS_FILE, update_metadata)
+            latest = read_queue(TASKS_FILE)
+            print(f"Готово: добавлено новых черновиков {added}; всего заданий Instagram в очереди {sum(t.get('platform') == 'Instagram' for t in latest['tasks'])}.", flush=True)
             for note in diagnostics:
                 print(note, flush=True)
         finally:
