@@ -39,10 +39,13 @@ From `C:\\IrinaAgent\\irina-promotion-agent`:
 python -m unittest discover -s scripts -p "test_*.py"
 python scripts\\notion_workspace.py list
 python scripts\\notion_workspace.py sync
+python scripts\\notion_workspace.py sync --apply
 ```
 
 - `list` reads up to 50 tasks from Notion.
-- `sync` adds tasks from the existing local `tasks.json` that do not already have a matching Idempotency Key.
+- `sync` is preview-only by default: it counts missing records and does not create pages.
+- `sync --apply` adds tasks from the existing local `tasks.json` that do not already have a matching Idempotency Key.
+- Even if a local task is marked approved, the Notion record is always created as `pending_approval` / `Pending`; review and approval must happen again in Notion.
 - The source `tasks.json` is read-only for this command and is not deleted, rewritten, or migrated.
 - The local lock prevents overlapping sync processes on this one workstation.
 
