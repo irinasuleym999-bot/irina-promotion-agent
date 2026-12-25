@@ -7,8 +7,17 @@ on:
   schedule:
     - cron: "0 5 * * *"
   workflow_dispatch:
+    inputs:
+      publish_telegram:
+        description: 'Publish one approved Telegram post now'
+        required: false
+        type: boolean
+        default: false
 permissions:
-  contents: read
+  contents: write
+concurrency:
+  group: telegram-publisher-global
+  cancel-in-progress: false
 jobs:
   research:
     runs-on: ubuntu-24.04
@@ -31,9 +40,24 @@ jobs:
       - run: pip install -r requirements.txt
       - run: playwright install chromium
       - run: python -m unittest discover -s scripts -p 'test_*.py'
+      - name: Telegram publisher dry-run
+        run: python scripts/publish_telegram.py
       - run: python scripts/check_senler_api.py
       - run: python scripts/check_telegram_publishing.py
       - run: python scripts/daily_research.py
+      - name: Publish approved Telegram post
+        if: (github.event_name == 'schedule' && vars.TELEGRAM_AUTO_PUBLISH_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish_telegram == true)
+        run: python scripts/publish_telegram.py --publish --limit 1
+      - name: Persist Telegram publication journal
+        if: (github.event_name == 'schedule' && vars.TELEGRAM_AUTO_PUBLISH_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish_telegram == true)
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add data/telegram_publication_journal.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Persist Telegram publication journal'
+            git push
+          fi
       - name: Build audience insights report
         run: python scripts/audience_insights.py
       - uses: actions/upload-artifact@v4

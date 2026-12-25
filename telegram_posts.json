@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "posts": [
+    {
+      "post_id": "example-001",
+      "text": "Текст публикации после проверки.\n\nСсылка: https://pravdairina.ru/7dney",
+      "status": "draft"
+    }
+  ]
+}
