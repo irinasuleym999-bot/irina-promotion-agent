@@ -9,6 +9,7 @@ from pathlib import Path
 from playwright.async_api import async_playwright
 from platform_adapters import search_vk, search_telegram_channels, search_instagram, search_max
 from instagram_web import load_storage_state, search_instagram_web
+from task_store import is_configured as task_store_configured, load_tasks as load_durable_tasks, save_tasks as save_durable_tasks
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS_FILE = ROOT / "config" / "targets.csv"
@@ -293,13 +294,36 @@ async def main():
     discoveries = [score_lead(item) for item in unique.values()]
     discoveries.sort(key=lambda item: item.get("relevance_score", 0), reverse=True)
 
-    existing_payload = None
+    # Read both the local queue and the durable queue. Database state wins for
+    # matching task IDs/URLs so approvals and completion statuses survive runs.
+    local_payload = None
     if TASKS_FILE.exists():
         try:
-            existing_payload = json.loads(TASKS_FILE.read_text(encoding="utf-8"))
+            local_payload = json.loads(TASKS_FILE.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError) as exc:
             raise RuntimeError(f"Existing tasks.json is unreadable; refusing destructive overwrite: {exc}")
+
+    existing_payload = local_payload
+    if task_store_configured():
+        durable_payload = load_durable_tasks()  # Fail closed on DB errors; never silently fall back.
+        merged = {}
+        for task in (local_payload or {}).get("tasks", []):
+            if isinstance(task, dict) and task.get("post_url"):
+                merged[task["post_url"]] = task
+        for task in durable_payload.get("tasks", []):
+            if isinstance(task, dict) and task.get("post_url"):
+                merged[task["post_url"]] = task
+        existing_payload = {"schema_version": 1, "tasks": list(merged.values())}
+        diagnostics.append({"platform": "Storage", "query": "Supabase",
+                            "diagnostic": f"Подключено; загружено заданий из постоянной очереди: {len(durable_payload.get('tasks', []))}."})
+    else:
+        diagnostics.append({"platform": "Storage", "query": "Local JSON",
+                            "diagnostic": "Supabase не настроен: используется локальный tasks.json. Для постоянной облачной очереди добавьте SUPABASE_URL и SUPABASE_SERVICE_ROLE_KEY в GitHub Secrets."})
+
     tasks_payload = build_tasks(discoveries, existing_payload)
+    if task_store_configured():
+        saved_count = save_durable_tasks(tasks_payload["tasks"])
+        print(f"Supabase task store: upserted {saved_count} tasks.", flush=True)
     temp_tasks = TASKS_FILE.with_suffix(".json.tmp")
     temp_tasks.write_text(json.dumps(tasks_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     temp_tasks.replace(TASKS_FILE)
