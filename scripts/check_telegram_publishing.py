@@ -39,6 +39,9 @@ def telegram(method, token, params=None):
 
 def main():
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    if not token and os.environ.get("GITHUB_ACTIONS") == "true":
+        print("ОШИБКА: GitHub Secret TELEGRAM_BOT_TOKEN не передан в workflow. Ничего не отправлено.")
+        return 2
     if not token:
         token = getpass.getpass("Введите токен Telegram-бота (ввод скрыт): ").strip()
     if not token:
