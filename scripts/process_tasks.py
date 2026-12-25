@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse\n\nfrom task_store import is_configured as task_store_configured, load_tasks as load_durable_tasks
 
 ROOT = Path(__file__).resolve().parents[1]
 TASKS_FILE = ROOT / "tasks.json"
