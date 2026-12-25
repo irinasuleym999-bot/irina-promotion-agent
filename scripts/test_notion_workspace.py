@@ -71,6 +71,23 @@ class NotionWorkspaceTests(unittest.TestCase):
         self.assertEqual(result["page"]["id"], "created-page")
         self.assertEqual(len(calls), 2)
 
+    def test_imported_approved_task_is_downgraded_to_pending_approval(self):
+        def opener(request, timeout=20):
+            if request.full_url.endswith("/query"):
+                return FakeResponse({"results": []})
+            body = json.loads(request.data.decode("utf-8"))
+            self.assertEqual(body["properties"]["Execution Status"]["select"]["name"], "pending_approval")
+            self.assertEqual(body["properties"]["Approval Status"]["select"]["name"], "Pending")
+            return FakeResponse({"id": "safe-page"})
+
+        client = NotionClient("test-token", "source-id", opener=opener)
+        result = client.create_task({
+            "task_id": "already-approved-locally", "platform": "Instagram",
+            "post_url": "https://instagram.com/p/abc/", "comment": "Review me",
+            "status": "approved",
+        })
+        self.assertTrue(result["created"])
+
     def test_invalid_platform_is_rejected(self):
         client = NotionClient("test-token", "source-id", opener=lambda *a, **k: FakeResponse({"results": []}))
         with self.assertRaisesRegex(ValueError, "Неизвестная площадка"):
@@ -92,9 +109,28 @@ class NotionWorkspaceTests(unittest.TestCase):
             client = NotionClient("test-token", "source-id", opener=lambda request, timeout=20: FakeResponse({"results": []}))
             with patch("notion_workspace.single_worker_lock", return_value=nullcontext()):
                 with patch.object(client, "create_task", return_value={"created": True, "page": {}}):
-                    result = sync_local_queue(client, path)
+                    result = sync_local_queue(client, path, dry_run=False)
             self.assertEqual(result["created"], 1)
             self.assertEqual(path.read_bytes(), before)
+
+    def test_sync_dry_run_never_creates_pages(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "tasks.json"
+            path.write_text(json.dumps({
+                "schema_version": 1,
+                "tasks": [{
+                    "task_id": "dry-1", "platform": "Instagram",
+                    "post_url": "https://instagram.com/p/abc/", "comment": "Draft",
+                    "status": "pending_approval",
+                }],
+            }), encoding="utf-8")
+            client = NotionClient("test-token", "source-id", opener=lambda *a, **k: self.fail("Dry run must not create or query pages in this mocked path"))
+            with patch("notion_workspace.single_worker_lock", return_value=nullcontext()):
+                with patch.object(client, "query_by_idempotency_key", return_value=[]):
+                    with patch.object(client, "create_task", side_effect=AssertionError("Must not create")):
+                        result = sync_local_queue(client, path, dry_run=True)
+            self.assertEqual(result["created"], 1)
+            self.assertTrue(result["dry_run"])
 
     def test_empty_credentials_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "NOTION_API_KEY"):
