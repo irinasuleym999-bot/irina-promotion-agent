@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TASKS_FILE = ROOT / "tasks.json"
 ALLOWED_PLATFORMS = {"Instagram", "VK", "Telegram", "MAX"}
 ALLOWED_ACTIONS = {"prepare_comment", "comment"}
-ALLOWED_STATUSES = {"pending_approval", "approved", "completed", "rejected"}
+ALLOWED_STATUSES = {"pending_approval", "approved", "publishing", "publish_unknown", "completed", "rejected", "paused", "interrupted", "failed"}
 
 
 def validate_task(task, index):
