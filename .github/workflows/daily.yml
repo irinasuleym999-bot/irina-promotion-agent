@@ -16,7 +16,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: telegram-publisher-${{ github.ref }}
+  group: telegram-publisher-global
   cancel-in-progress: false
 jobs:
   research:
