@@ -47,3 +47,20 @@ class TaskStoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class TaskStoreConnectivityCheckTests(unittest.TestCase):
+    def test_check_reports_missing_secrets(self):
+        import check_task_store
+        with patch.object(check_task_store, "is_configured", return_value=False):
+            with self.assertRaises(SystemExit):
+                check_task_store.main()
+
+    def test_check_reads_queue_without_writing(self):
+        import check_task_store
+        payload = {"schema_version": 1, "tasks": [{"task_id": "a"}]}
+        with patch.object(check_task_store, "is_configured", return_value=True), \
+             patch.object(check_task_store, "load_tasks", return_value=payload) as load:
+            check_task_store.main()
+        load.assert_called_once_with()
