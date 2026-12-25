@@ -7,6 +7,7 @@ from pathlib import Path
 
 from playwright.async_api import async_playwright
 from platform_adapters import search_vk, search_telegram_channels, search_instagram, search_max
+from task_queue import mutate_queue
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS_FILE = ROOT / "config" / "targets.csv"
@@ -260,16 +261,15 @@ async def main():
     discoveries = [score_lead(item) for item in unique.values()]
     discoveries.sort(key=lambda item: item.get("relevance_score", 0), reverse=True)
 
-    existing_payload = None
-    if TASKS_FILE.exists():
-        try:
-            existing_payload = json.loads(TASKS_FILE.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError) as exc:
-            raise RuntimeError(f"Existing tasks.json is unreadable; refusing destructive overwrite: {exc}")
-    tasks_payload = build_tasks(discoveries, existing_payload)
-    temp_tasks = TASKS_FILE.with_suffix(".json.tmp")
-    temp_tasks.write_text(json.dumps(tasks_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temp_tasks.replace(TASKS_FILE)
+    # Merge against the latest queue under a cross-process lock.
+    # This preserves tasks created or reviewed while research was running.
+    merged = {}
+    def merge_latest(current):
+        merged.update(build_tasks(discoveries, current))
+        current.clear()
+        current.update(merged)
+    mutate_queue(TASKS_FILE, merge_latest)
+    tasks_payload = merged
     fields = ["platform", "title", "url", "search_query", "snippet", "source_date",
               "likes", "comments", "views", "reposts", "topic_fit_score", "discussion_activity_score",
               "content_opportunity_score", "relevance_score", "matched_topics",
