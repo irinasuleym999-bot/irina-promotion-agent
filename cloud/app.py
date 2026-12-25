@@ -182,20 +182,18 @@ async def recover_stale(session: AsyncSession=Depends(db), _: str=Depends(owner)
     cutoff=datetime.now(timezone.utc)-timedelta(seconds=s.agent_heartbeat_timeout_seconds); changed=0
     async with session.begin():
         agents=list((await session.scalars(select(Agent))).all())
-        active={a.agent_name for a in agents if a.status=="online" and a.last_heartbeat and a.last_heartbeat>=cutoff}
-        if not active:
-            rows=list((await session.scalars(select(Task).where(Task.status==Status.running.value).with_for_update(skip_locked=True))).all())
-            for task in rows:
-                task.status=Status.interrupted.value; task.version+=1; changed+=1
-                session.add(AuditEvent(actor="system",action="task_interrupted_after_heartbeat_timeout",task_id=task.id,details={}))
+        by_name={a.agent_name:a for a in agents}
+        rows=list((await session.scalars(select(Task).where(Task.status==Status.running.value).with_for_update(skip_locked=True))).all())
+        for task in rows:
+            assigned=by_name.get(task.assigned_agent or "")
+            stale=(assigned is None or assigned.status!="online" or assigned.last_heartbeat is None or assigned.last_heartbeat<cutoff)
+            if stale:
+                task.status=Status.interrupted.value
+                task.version+=1
+                changed+=1
+                session.add(AuditEvent(actor="system",action="task_interrupted_after_assigned_agent_timeout",task_id=task.id,details={"assigned_agent":task.assigned_agent}))
     return {"interrupted":changed}
 @app.websocket("/ws/events")
 async def events(ws: WebSocket):
-    # Handshake only. Replace with one-time WS tickets and event fan-out before public use.
-    ticket=ws.query_params.get("ticket","")
-    if not token_ok(ticket,s.dashboard_api_token): await ws.close(code=4401); return
-    await ws.accept()
-    try:
-        await ws.send_json({"type":"connected","at":datetime.now(timezone.utc).isoformat()})
-        while True: await ws.receive_text()
-    except WebSocketDisconnect: return
+    # Fail closed until one-time short-lived tickets and event fan-out are implemented.
+    await ws.close(code=1013, reason="WebSocket temporarily disabled; secure ticket flow is not yet available")
