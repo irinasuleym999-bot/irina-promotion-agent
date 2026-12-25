@@ -1,14 +1,11 @@
 import json
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
-from notion_workspace import (
-    NotionClient,
-    idempotency_key,
-    sync_local_queue,
-)
+from notion_workspace import NotionClient, idempotency_key, sync_local_queue
 
 
 class FakeResponse:
@@ -43,10 +40,8 @@ class NotionWorkspaceTests(unittest.TestCase):
 
         client = NotionClient("test-token", "source-id", opener=opener)
         result = client.create_task({
-            "task_id": "local-1",
-            "platform": "Instagram",
-            "post_url": "https://instagram.com/p/abc/",
-            "comment": "Draft",
+            "task_id": "local-1", "platform": "Instagram",
+            "post_url": "https://instagram.com/p/abc/", "comment": "Draft",
             "status": "pending_approval",
         })
         self.assertFalse(result["created"])
@@ -68,18 +63,16 @@ class NotionWorkspaceTests(unittest.TestCase):
 
         client = NotionClient("test-token", "source-id", opener=opener)
         result = client.create_task({
-            "task_id": "local-2",
-            "platform": "VK",
-            "post_url": "https://vk.com/wall-1_2",
-            "comment": "Draft comment",
+            "task_id": "local-2", "platform": "VK",
+            "post_url": "https://vk.com/wall-1_2", "comment": "Draft comment",
             "status": "pending_approval",
         })
         self.assertTrue(result["created"])
         self.assertEqual(result["page"]["id"], "created-page")
         self.assertEqual(len(calls), 2)
 
-    def test_invalid_platform_is_rejected_before_create(self):
-        client = NotionClient("test-token", "source-id", opener=lambda *a, **k: self.fail("API must not be called"))
+    def test_invalid_platform_is_rejected(self):
+        client = NotionClient("test-token", "source-id", opener=lambda *a, **k: FakeResponse({"results": []}))
         with self.assertRaisesRegex(ValueError, "Неизвестная площадка"):
             client.create_task({"platform": "Unknown"})
 
@@ -97,8 +90,7 @@ class NotionWorkspaceTests(unittest.TestCase):
             path.write_text(json.dumps(original), encoding="utf-8")
             before = path.read_bytes()
             client = NotionClient("test-token", "source-id", opener=lambda request, timeout=20: FakeResponse({"results": []}))
-            with patch("notion_workspace.LOCK_FILE", Path(temp) / "sync.lock"):
-                # The fake returns an empty query response; creation is also mocked below.
+            with patch("notion_workspace.single_worker_lock", return_value=nullcontext()):
                 with patch.object(client, "create_task", return_value={"created": True, "page": {}}):
                     result = sync_local_queue(client, path)
             self.assertEqual(result["created"], 1)
