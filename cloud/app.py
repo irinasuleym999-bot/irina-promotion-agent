@@ -92,7 +92,23 @@ class TaskIn(BaseModel):
         return value
 class Decision(BaseModel): expected_version: int; comment: str|None=None
 class Heartbeat(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     agent_name: str; status: str="online"; metrics: dict[str,Any]=Field(default_factory=dict); last_error: str|None=None
+
+    @field_validator("metrics")
+    @classmethod
+    def reject_metric_secrets(cls, value):
+        forbidden=("token","secret","cookie","password","authorization","profile","credential","api_key")
+        def walk(item):
+            if isinstance(item, dict):
+                for key, child in item.items():
+                    if any(word in str(key).lower() for word in forbidden):
+                        raise ValueError("Credential-like fields are forbidden in agent metrics")
+                    walk(child)
+            elif isinstance(item, list):
+                for child in item: walk(child)
+        walk(value)
+        return value
 class Report(BaseModel):
     model_config = ConfigDict(extra="forbid")
     agent_name: str
