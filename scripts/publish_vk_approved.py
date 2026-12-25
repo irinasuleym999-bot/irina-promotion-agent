@@ -24,7 +24,7 @@ def parse_vk_post(url):
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https" or parsed.hostname not in {"vk.com", "www.vk.com", "vk.ru", "www.vk.ru"}:
         raise ValueError("Разрешены только прямые ссылки vk.com / vk.ru.")
-    match = re.search(r"/wall(-?\\d+)_(\\d+)", parsed.path)
+    match = re.search(r"/wall(-?\d+)_(\d+)", parsed.path)
     if not match:
         raise ValueError("Не удалось распознать ссылку. Нужен формат /wallOWNER_POST.")
     return int(match.group(1)), int(match.group(2))
@@ -119,7 +119,7 @@ def main():
         log.write(json.dumps({
             "task_id": task_id, "platform": "VK", "post_url": claimed["post_url"],
             "comment_id": comment_id, "published_at": published_at,
-        }, ensure_ascii=False) + "\\n")
+        }, ensure_ascii=False) + "\n")
     print(f"Опубликован один одобренный комментарий. ID: {comment_id}")
     print("Остальные задания не затронуты.")
 
