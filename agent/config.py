@@ -9,7 +9,11 @@ from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
-load_dotenv(Path(__file__).with_name(".env"))
+# Load the agent-specific file first, then fall back to the project's existing root .env.
+# Existing process environment variables take precedence; no secrets are printed.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(Path(__file__).with_name(".env"), override=False)
+load_dotenv(PROJECT_ROOT / ".env", override=False)
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -106,7 +110,7 @@ class Settings:
             raise ValueError("AGENT_API_BASE_URL must not contain credentials or query parameters.")
         if not self.api_key or len(self.api_key) < 24:
             raise ValueError(
-                "Set AGENT_API_KEY in agent/.env to a random value of at least 24 characters."
+                "Set a local AGENT_API_KEY in agent/.env or the project root .env (at least 24 characters)."
             )
         if not self.dry_run:
             raise ValueError(
