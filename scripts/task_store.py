@@ -29,8 +29,9 @@ def _headers(prefer=None):
     if not key:
         raise RuntimeError("Не задан SUPABASE_SERVICE_ROLE_KEY")
     headers = {
+        # Supabase sb_secret_* keys are API keys, not JWTs.
+        # Send them via apikey only; Authorization must carry a user JWT.
         "apikey": key,
-        "Authorization": "Bearer " + key,
         "Accept": "application/json",
         "Content-Type": "application/json",
     }
