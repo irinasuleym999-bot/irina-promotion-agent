@@ -18,3 +18,8 @@ alter table public.promotion_tasks enable row level security;
 
 -- No anon/authenticated policies are intentionally created.
 -- GitHub Actions accesses this table only through the service-role key.
+
+-- Supabase SQL Editor creates tables without grants for service_role in some projects.
+-- The GitHub Actions queue uses only the service-role key; anon/authenticated get nothing.
+grant usage on schema public to service_role;
+grant select, insert, update, delete on table public.promotion_tasks to service_role;
