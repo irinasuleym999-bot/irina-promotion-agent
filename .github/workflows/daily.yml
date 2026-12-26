@@ -29,6 +29,8 @@ jobs:
       IG_STORAGE_STATE_B64: ${{ secrets.IG_STORAGE_STATE_B64 }}
       SENLER_ACCESS_TOKEN: ${{ secrets.SENLER_ACCESS_TOKEN }}
       SENLER_GROUP_ID: "1149528"
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: "@pravdairina"
       IG_HASHTAGS: "личныеграницы,отношения,чувствовины,самооценка,психологияотношений"
@@ -44,7 +46,12 @@ jobs:
         run: python scripts/publish_telegram.py
       - run: python scripts/check_senler_api.py
       - run: python scripts/check_telegram_publishing.py
+      - name: Verify Supabase durable queue
+        if: github.event_name != 'pull_request'
+        run: python scripts/check_task_store.py
       - run: python scripts/daily_research.py
+      - name: Validate task queue
+        run: python scripts/process_tasks.py
       - name: Publish approved Telegram post
         if: (github.event_name == 'schedule' && vars.TELEGRAM_AUTO_PUBLISH_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish_telegram == true)
         run: python scripts/publish_telegram.py --publish --limit 1

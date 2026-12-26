@@ -1,0 +1,24 @@
+name: Verify Supabase task store
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/persistent-task-store-and-dispatch
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify Supabase durable queue (read-only)
+        run: python scripts/check_task_store.py
