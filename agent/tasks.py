@@ -1,8 +1,4 @@
-"""Supabase repository used only by FastAPI, plus an HTTP client used by the worker.
-
-The local Agent never receives the Supabase service-role key. It calls this
-bridge over localhost, and all database access stays on the server side.
-"""
+"""Supabase repository used only by FastAPI, plus an HTTP client used by the worker."""
 from __future__ import annotations
 
 import copy
@@ -16,6 +12,8 @@ if __package__:
     from .errors import ConfigurationError, TaskConflictError
 else:
     from errors import ConfigurationError, TaskConflictError
+
+WORKER_PLATFORMS = ("VK", "Instagram", "Telegram")
 
 
 def utc_now() -> datetime:
@@ -50,6 +48,12 @@ def lease_is_active(payload: dict[str, Any], now: datetime | None = None) -> boo
     expires = parse_iso(payload.get("lease_expires_at"))
     current = now or utc_now()
     return bool(expires and expires > current)
+
+
+def retry_is_due(payload: dict[str, Any], now: datetime | None = None) -> bool:
+    retry_at = parse_iso(payload.get("next_retry_at"))
+    current = now or utc_now()
+    return retry_at is None or retry_at <= current
 
 
 class SupabaseTaskStore:
@@ -112,6 +116,7 @@ class SupabaseTaskStore:
             params={
                 "select": "task_id,platform,post_url,status,payload,updated_at",
                 "status": "eq.approved",
+                "platform": "in.(VK,Instagram,Telegram)",
                 "order": "updated_at.asc",
                 "limit": str(limit),
             },
@@ -124,7 +129,11 @@ class SupabaseTaskStore:
         now = utc_now()
         for row in candidates:
             payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
-            if payload.get("dry_run_completed_at") or lease_is_active(payload, now):
+            if (
+                payload.get("dry_run_completed_at")
+                or lease_is_active(payload, now)
+                or not retry_is_due(payload, now)
+            ):
                 continue
             previous_updated_at = row.get("updated_at")
             if not previous_updated_at:
@@ -132,6 +141,7 @@ class SupabaseTaskStore:
 
             claim_token = uuid.uuid4().hex
             claimed_payload = copy.deepcopy(payload)
+            claimed_payload.pop("next_retry_at", None)
             claimed_payload.update({
                 "claim_agent_id": agent_id,
                 "claim_token": claim_token,
@@ -210,7 +220,17 @@ class SupabaseTaskStore:
         payload.pop("claim_agent_id", None)
         payload.pop("claimed_at", None)
         payload.pop("lease_expires_at", None)
-        status = "approved" if retryable and attempts < 3 else "failed"
+
+        if retryable and attempts < 3:
+            delay_seconds = min(5 * (2 ** (attempts - 1)), 300)
+            payload["next_retry_at"] = (
+                utc_now() + timedelta(seconds=delay_seconds)
+            ).isoformat()
+            status = "approved"
+        else:
+            payload.pop("next_retry_at", None)
+            status = "failed"
+
         updated_at = iso_now()
         updated = await self._request(
             "PATCH",

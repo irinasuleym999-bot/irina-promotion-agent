@@ -5,6 +5,7 @@ import ipaddress
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
@@ -27,6 +28,13 @@ def _int(name: str, default: int, minimum: int = 1) -> int:
     if value < minimum:
         raise ValueError(f"{name} must be >= {minimum}")
     return value
+
+
+def _is_loopback(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host.lower() == "localhost"
 
 
 @dataclass(frozen=True)
@@ -86,15 +94,16 @@ class Settings:
         )
 
     def validate_local_server(self) -> None:
-        try:
-            is_loopback = ipaddress.ip_address(self.host).is_loopback
-        except ValueError:
-            is_loopback = self.host.lower() == "localhost"
-        if not is_loopback:
+        if not _is_loopback(self.host):
             raise ValueError(
                 "AGENT_HOST must be 127.0.0.1 or localhost. "
                 "Remote exposure is disabled until a separately reviewed deployment."
             )
+        parsed = urlparse(self.api_base_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or not _is_loopback(parsed.hostname):
+            raise ValueError("AGENT_API_BASE_URL must point to a local loopback address.")
+        if parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise ValueError("AGENT_API_BASE_URL must not contain credentials or query parameters.")
         if not self.api_key or len(self.api_key) < 24:
             raise ValueError(
                 "Set AGENT_API_KEY in agent/.env to a random value of at least 24 characters."

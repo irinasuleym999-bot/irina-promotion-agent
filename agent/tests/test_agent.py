@@ -1,10 +1,9 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from config import Settings
 from errors import PermanentTaskError
 from platforms import PlatformAdapter, VKPlatform
-from tasks import lease_is_active, task_priority
+from tasks import lease_is_active, retry_is_due, task_priority
 
 
 def make_settings(**overrides):
@@ -60,6 +59,16 @@ class TaskHelperTests(unittest.TestCase):
 
     def test_missing_lease_is_available(self):
         self.assertFalse(lease_is_active({}))
+
+    def test_retry_delay_prevents_immediate_reclaim(self):
+        now = datetime.now(timezone.utc)
+        payload = {"next_retry_at": (now + timedelta(seconds=5)).isoformat()}
+        self.assertFalse(retry_is_due(payload, now))
+
+    def test_retry_becomes_due_after_deadline(self):
+        now = datetime.now(timezone.utc)
+        payload = {"next_retry_at": (now - timedelta(seconds=1)).isoformat()}
+        self.assertTrue(retry_is_due(payload, now))
 
 
 class DryRunSafetyTests(unittest.IsolatedAsyncioTestCase):

@@ -5,6 +5,8 @@ import asyncio
 import logging
 from typing import Any
 
+import httpx
+
 if __package__:
     from .platforms import PlatformRegistry
     from .tasks import TaskAPIClient
@@ -93,7 +95,12 @@ class Agent:
             await self.tasks.record_dry_run(task, result)
             logger.info("Dry-run recorded for task %s (%s).", task.get("task_id"), platform_name)
         except Exception as exc:
-            retryable = isinstance(exc, (OSError, asyncio.TimeoutError))
+            response = getattr(exc, "response", None)
+            retryable = (
+                isinstance(exc, (OSError, asyncio.TimeoutError, httpx.TransportError))
+                or (isinstance(exc, httpx.HTTPStatusError)
+                    and response is not None and response.status_code >= 500)
+            )
             safe_error = f"{type(exc).__name__}: task was not published"
             try:
                 await self.tasks.record_failure(task, safe_error, retryable)
