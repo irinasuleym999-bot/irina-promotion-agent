@@ -9,11 +9,13 @@ import copy
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import urljoin
 
 import httpx
 
-from errors import ConfigurationError, TaskConflictError
+if __package__:
+    from .errors import ConfigurationError, TaskConflictError
+else:
+    from errors import ConfigurationError, TaskConflictError
 
 
 def utc_now() -> datetime:
@@ -98,7 +100,6 @@ class SupabaseTaskStore:
             headers=headers,
         )
         if response.is_error:
-            # Do not include request headers or credential-bearing values.
             detail = response.text[:300]
             raise RuntimeError(f"Supabase task store HTTP {response.status_code}: {detail}")
         if not response.content:
@@ -123,9 +124,7 @@ class SupabaseTaskStore:
         now = utc_now()
         for row in candidates:
             payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
-            if payload.get("dry_run_completed_at"):
-                continue
-            if lease_is_active(payload, now):
+            if payload.get("dry_run_completed_at") or lease_is_active(payload, now):
                 continue
             previous_updated_at = row.get("updated_at")
             if not previous_updated_at:

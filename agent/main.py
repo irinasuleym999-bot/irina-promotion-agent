@@ -155,7 +155,7 @@ async def notify_task(request: NotifyRequest):
             disconnected.append(socket)
     for socket in disconnected:
         active_sockets.discard(socket)
-    return {"notified_connections": len(active_sockets) - len(disconnected)}
+    return {"notified_connections": len(active_sockets)}
 
 
 @app.websocket("/ws/agents/{agent_id}")

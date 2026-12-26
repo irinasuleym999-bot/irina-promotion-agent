@@ -5,7 +5,10 @@ from typing import Any
 
 import httpx
 
-from errors import PermanentTaskError
+if __package__:
+    from .errors import PermanentTaskError
+else:
+    from errors import PermanentTaskError
 
 
 class PlatformAdapter:
@@ -117,7 +120,6 @@ class TelegramPlatform(PlatformAdapter):
         if not token:
             return {"authorized": False, "status": "missing_bot_token"}
         try:
-            # Telegram requires the bot token in the URL path. Never log this URL.
             async with httpx.AsyncClient(timeout=15) as client:
                 response = await client.get(
                     f"https://api.telegram.org/bot{token}/getMe"

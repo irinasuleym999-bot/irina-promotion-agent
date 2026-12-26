@@ -5,9 +5,14 @@ import asyncio
 import logging
 from typing import Any
 
-from platforms import PlatformRegistry
-from tasks import TaskAPIClient
-from websocket import AgentWebSocketClient
+if __package__:
+    from .platforms import PlatformRegistry
+    from .tasks import TaskAPIClient
+    from .websocket import AgentWebSocketClient
+else:
+    from platforms import PlatformRegistry
+    from tasks import TaskAPIClient
+    from websocket import AgentWebSocketClient
 
 logger = logging.getLogger("irina.agent")
 
