@@ -1,0 +1,15 @@
+# Локальные секреты и сессии браузера — не отправлять в GitHub
+.env
+agent/.env
+browser_profile/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+
+# Локальные результаты анализа VK
+reports/vk_analysis/
