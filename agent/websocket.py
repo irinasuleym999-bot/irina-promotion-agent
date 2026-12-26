@@ -78,17 +78,22 @@ class AgentWebSocketClient:
                     delay = 1
                     heartbeat_task = asyncio.create_task(self._send_heartbeats(socket))
                     receive_task = asyncio.create_task(self._receive_events(socket))
-                    done, pending = await asyncio.wait(
-                        {heartbeat_task, receive_task},
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-                    for task in pending:
-                        task.cancel()
-                    await asyncio.gather(*pending, return_exceptions=True)
-                    for task in done:
-                        exception = task.exception()
-                        if exception:
-                            raise exception
+                    try:
+                        done, pending = await asyncio.wait(
+                            {heartbeat_task, receive_task},
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        for task in done:
+                            exception = task.exception()
+                            if exception:
+                                raise exception
+                    finally:
+                        for task in (heartbeat_task, receive_task):
+                            if not task.done():
+                                task.cancel()
+                        await asyncio.gather(
+                            heartbeat_task, receive_task, return_exceptions=True
+                        )
             except asyncio.CancelledError:
                 raise
             except (OSError, WebSocketException, asyncio.TimeoutError, ValueError):
