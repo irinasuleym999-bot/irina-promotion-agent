@@ -99,3 +99,7 @@ class Settings:
             raise ValueError(
                 "Set AGENT_API_KEY in agent/.env to a random value of at least 24 characters."
             )
+        if not self.dry_run:
+            raise ValueError(
+                "AGENT_DRY_RUN must remain true. Real publishing is not implemented or enabled."
+            )

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import signal
 from typing import Any
 
 from platforms import PlatformRegistry
@@ -18,11 +17,13 @@ class Agent:
         self.settings = settings
         self.tasks = TaskAPIClient(settings.api_base_url, settings.api_key)
         self.platforms = PlatformRegistry(settings)
+        self._wake_event = asyncio.Event()
         self.websocket = AgentWebSocketClient(
             settings.api_base_url,
             settings.api_key,
             settings.agent_id,
             settings.heartbeat_seconds,
+            on_task_available=self._wake_event.set,
         )
         self._stop = asyncio.Event()
         self._worker_task: asyncio.Task | None = None
@@ -57,16 +58,21 @@ class Agent:
 
     async def _work_loop(self) -> None:
         while not self._stop.is_set():
+            self._wake_event.clear()
             try:
                 task = await self.tasks.claim_next(self.settings.agent_id)
                 if task:
                     await self.run_task(task)
                 else:
-                    await asyncio.sleep(self.settings.poll_seconds)
+                    try:
+                        await asyncio.wait_for(
+                            self._wake_event.wait(), timeout=self.settings.poll_seconds
+                        )
+                    except asyncio.TimeoutError:
+                        pass
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                # Avoid logging exception strings that may contain request URLs or secrets.
                 logger.error("Agent loop error (%s); retrying.", type(exc).__name__)
                 await asyncio.sleep(self.settings.poll_seconds)
 
@@ -91,11 +97,3 @@ class Agent:
                     "Could not persist task failure (%s); task may be retried after lease expiry.",
                     type(save_exc).__name__,
                 )
-
-    def install_signal_handlers(self, loop: asyncio.AbstractEventLoop) -> None:
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            try:
-                loop.add_signal_handler(sig, self._stop.set)
-            except (NotImplementedError, RuntimeError):
-                # Windows event loops do not support add_signal_handler in all modes.
-                pass

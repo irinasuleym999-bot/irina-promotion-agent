@@ -1,11 +1,11 @@
 """FastAPI bridge to the existing Supabase queue and local agent worker."""
 from __future__ import annotations
 
-import asyncio
 import hmac
 import json
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
@@ -46,6 +46,10 @@ class FailureRequest(BaseModel):
     claim_updated_at: str = Field(min_length=10, max_length=80)
     error: str = Field(min_length=1, max_length=500)
     retryable: bool = False
+
+
+class NotifyRequest(BaseModel):
+    task_id: str | None = Field(default=None, max_length=128)
 
 
 async def require_agent_key(x_agent_api_key: str | None = Header(default=None, alias="X-Agent-API-Key")):
@@ -93,6 +97,14 @@ async def health():
     }
 
 
+@app.get("/health/agents", dependencies=[Depends(require_agent_key)])
+async def agent_health():
+    return {
+        "active_websocket_connections": len(active_sockets),
+        "last_heartbeats": heartbeats,
+    }
+
+
 @app.post("/internal/tasks/claim", dependencies=[Depends(require_agent_key)])
 async def claim_task(request: ClaimRequest):
     if not settings.supabase_configured:
@@ -132,6 +144,20 @@ async def record_failure(task_id: str, request: FailureRequest):
         raise HTTPException(status_code=409, detail="Task claim changed or failure could not be saved") from exc
 
 
+@app.post("/internal/tasks/notify", dependencies=[Depends(require_agent_key)])
+async def notify_task(request: NotifyRequest):
+    message = {"type": "task_available", "task_id": request.task_id}
+    disconnected = []
+    for socket in list(active_sockets):
+        try:
+            await socket.send_json(message)
+        except Exception:
+            disconnected.append(socket)
+    for socket in disconnected:
+        active_sockets.discard(socket)
+    return {"notified_connections": len(active_sockets) - len(disconnected)}
+
+
 @app.websocket("/ws/agents/{agent_id}")
 async def agent_websocket(websocket: WebSocket, agent_id: str):
     supplied = websocket.headers.get("x-agent-api-key", "")
@@ -140,6 +166,7 @@ async def agent_websocket(websocket: WebSocket, agent_id: str):
         return
     await websocket.accept()
     active_sockets.add(websocket)
+    await websocket.send_json({"type": "connected", "agent_id": agent_id})
     try:
         while True:
             raw = await websocket.receive_text()
@@ -149,13 +176,13 @@ async def agent_websocket(websocket: WebSocket, agent_id: str):
                 await websocket.send_json({"type": "error", "reason": "invalid_json"})
                 continue
             if message.get("type") == "heartbeat":
-                from datetime import datetime, timezone
                 heartbeats[agent_id] = datetime.now(timezone.utc).isoformat()
                 await websocket.send_json({"type": "heartbeat_ack", "agent_id": agent_id})
     except WebSocketDisconnect:
         pass
     finally:
         active_sockets.discard(websocket)
+        heartbeats.pop(agent_id, None)
 
 
 if __name__ == "__main__":
