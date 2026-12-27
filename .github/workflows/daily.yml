@@ -67,6 +67,8 @@ jobs:
           fi
       - name: Build audience insights report
         run: python scripts/audience_insights.py
+      - name: Build normalized marketing report
+        run: python scripts/marketing_report.py
       - uses: actions/upload-artifact@v4
         with:
           name: promotion-report
